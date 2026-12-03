@@ -21,13 +21,15 @@ static void RTC_API incoming_request(int listener, const rtcIceUdpMuxRequest* re
     const auto mux = static_cast<ice_mux*>(ptr);
     JNIEnv* env = get_jni_env();
     bool queued = false;
-    if (env != nullptr && env->PushLocalFrame(4) == 0) {
+    if (env != nullptr && env->PushLocalFrame(5) == 0) {
         jstring local = env->NewStringUTF(request->localUfrag);
         jstring remote = !env->ExceptionCheck() ? env->NewStringUTF(request->remoteUfrag) : nullptr;
         jstring address = !env->ExceptionCheck() ? env->NewStringUTF(request->remoteAddress) : nullptr;
+        jstring destination = !env->ExceptionCheck() && request->localAddress != nullptr
+            ? env->NewStringUTF(request->localAddress) : nullptr;
         if (!env->ExceptionCheck()) {
             queued = env->CallBooleanMethod(mux->owner, mux->dispatch, static_cast<jlong>(request->id), local, remote,
-                                            address, static_cast<jint>(request->remotePort));
+                                            address, static_cast<jint>(request->remotePort), destination);
         }
         if (env->ExceptionCheck()) {
             env->ExceptionClear();
@@ -107,7 +109,8 @@ extern "C" JNIEXPORT jstring JNICALL Java_tel_schich_libdatachannel_IceUdpMuxLis
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_tel_schich_libdatachannel_IceUdpMuxListener_openNative(
-        JNIEnv* env, jobject self, jstring address, const jint port, const jint maxPending, const jint timeoutMs) {
+        JNIEnv* env, jobject self, jstring address, const jint port, const jint maxPending, const jint timeoutMs,
+        const jboolean shared) {
     const auto mux = static_cast<ice_mux*>(calloc(1, sizeof(ice_mux)));
     if (mux == nullptr) {
         return 0;
@@ -116,7 +119,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_tel_schich_libdatachannel_IceUdpMuxListe
     mux->owner = env->NewGlobalRef(self);
     jclass clazz = !env->ExceptionCheck() ? env->GetObjectClass(self) : nullptr;
     mux->dispatch = clazz != nullptr
-            ? env->GetMethodID(clazz, "dispatch", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;I)Z")
+            ? env->GetMethodID(clazz, "dispatch", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;)Z")
             : nullptr;
     if (clazz != nullptr) {
         env->DeleteLocalRef(clazz);
@@ -129,6 +132,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_tel_schich_libdatachannel_IceUdpMuxListe
         config.port = static_cast<uint16_t>(port);
         config.maxPendingRequests = static_cast<unsigned int>(maxPending);
         config.requestTimeoutMs = static_cast<unsigned int>(timeoutMs);
+        config.sharedEndpoint = shared;
         mux->listener = rtcCreateIceUdpMuxListener(&config, incoming_request, mux);
     }
     if (host != nullptr) {
@@ -171,6 +175,26 @@ extern "C" JNIEXPORT jint JNICALL Java_tel_schich_libdatachannel_IceUdpMuxListen
     return rtcAttachIceUdpMuxPeer(listener, static_cast<uint64_t>(requestId), peer);
 }
 
+extern "C" JNIEXPORT jstring JNICALL Java_tel_schich_libdatachannel_IceUdpMuxListener_bindEndpointAddressNative(
+        JNIEnv* env, jclass clazz, const jint listener, jstring address) {
+    const char* host = env->GetStringUTFChars(address, nullptr);
+    if (host == nullptr) return nullptr;
+    char reason[256] = {};
+    int result = rtcBindIceUdpMuxEndpointAddress(listener, host, reason, sizeof(reason));
+    env->ReleaseStringUTFChars(address, host);
+    if (result == RTC_ERR_SUCCESS) return nullptr;
+    if (result == RTC_ERR_FAILURE) return env->NewStringUTF(reason);
+    wrap_error(env, "rtcBindIceUdpMuxEndpointAddress", result);
+    return nullptr;
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_tel_schich_libdatachannel_IceUdpMuxListener_configureEndpointNative(
+        JNIEnv* env, jclass clazz, const jint listener, const jint maxPending,
+        const jlong timeout, const jboolean holdUnknown) {
+    return rtcConfigureIceUdpMuxEndpoint(listener, static_cast<unsigned int>(maxPending),
+                                       static_cast<uint64_t>(timeout), holdUnknown);
+}
+
 extern "C" JNIEXPORT jlongArray JNICALL Java_tel_schich_libdatachannel_IceUdpMuxListener_statsNative(
         JNIEnv* env, jclass clazz, const jint listener) {
     rtcIceUdpMuxListenerStats stats;
@@ -186,10 +210,22 @@ extern "C" JNIEXPORT jlongArray JNICALL Java_tel_schich_libdatachannel_IceUdpMux
             static_cast<jlong>(stats.pendingRequests),
             static_cast<jlong>(stats.notifications),
             static_cast<jlong>(stats.duplicates),
+            static_cast<jlong>(stats.bytesReceived),
+            static_cast<jlong>(stats.sent),
+            static_cast<jlong>(stats.bytesSent),
+            static_cast<jlong>(stats.unroutable),
+            static_cast<jlong>(stats.unauthenticated),
+            static_cast<jlong>(stats.pendingDropped),
+            static_cast<jlong>(stats.replayed),
+            static_cast<jlong>(stats.expired),
+            static_cast<jlong>(stats.applicationRejected),
+            static_cast<jlong>(stats.relayDropped),
+            static_cast<jlong>(stats.relayFiltered),
     };
-    jlongArray result = env->NewLongArray(7);
+    constexpr jsize count = sizeof(values) / sizeof(values[0]);
+    jlongArray result = env->NewLongArray(count);
     if (result != nullptr) {
-        env->SetLongArrayRegion(result, 0, 7, values);
+        env->SetLongArrayRegion(result, 0, count, values);
     }
     return result;
 }
@@ -201,7 +237,7 @@ extern "C" JNIEXPORT jint JNICALL Java_tel_schich_libdatachannel_IceUdpMuxListen
         return rtcSetIceUdpMuxAdmission(listener, nullptr);
     }
     const jsize count = env->GetArrayLength(prefixes);
-    if (count > 8 || env->GetArrayLength(secrets) != count) {
+    if (env->GetArrayLength(secrets) != count) {
         return RTC_ERR_INVALID;
     }
     std::vector<std::string> prefixCopies(count);

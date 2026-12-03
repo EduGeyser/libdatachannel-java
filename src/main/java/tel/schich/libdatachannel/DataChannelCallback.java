@@ -1,6 +1,7 @@
 package tel.schich.libdatachannel;
 
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 
 /**
  * Callback interfaces for {@link DataChannel}
@@ -37,6 +38,14 @@ public interface DataChannelCallback {
      * </p>
      */
     interface Message extends TextMessage, BinaryMessage {
+        /**
+         * The original bytes of a text message, valid only for this callback.
+         * By default the bytes are decoded as UTF-8 for the string callback.
+         */
+        default void onTextBytes(DataChannel channel, ByteBuffer bytes) {
+            onText(channel, StandardCharsets.UTF_8.decode(bytes.duplicate()).toString());
+        }
+
         static Message handleText(TextMessage handler) {
             return new DataChannelCallback.Message() {
                 @Override
@@ -60,6 +69,25 @@ public interface DataChannelCallback {
                 @Override
                 public void onBinary(DataChannel channel, ByteBuffer buffer) {
                     handler.onBinary(channel, buffer);
+                }
+            };
+        }
+
+        static Message handleBytes(BinaryMessage binary, BinaryMessage text) {
+            return new Message() {
+                @Override
+                public void onText(DataChannel channel, String message) {
+                    text.onBinary(channel, ByteBuffer.wrap(message.getBytes(StandardCharsets.UTF_8)));
+                }
+
+                @Override
+                public void onTextBytes(DataChannel channel, ByteBuffer bytes) {
+                    text.onBinary(channel, bytes);
+                }
+
+                @Override
+                public void onBinary(DataChannel channel, ByteBuffer bytes) {
+                    binary.onBinary(channel, bytes);
                 }
             };
         }

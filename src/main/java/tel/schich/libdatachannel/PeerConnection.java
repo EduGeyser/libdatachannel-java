@@ -74,6 +74,8 @@ public class PeerConnection implements Closeable {
 
     public final EventListenerContainer<PeerConnectionCallback.LocalDescription> onLocalDescription;
     public final EventListenerContainer<PeerConnectionCallback.LocalCandidate> onLocalCandidate;
+    /** NetworkM's original name for the selected-pair event. Both names share one native registration. */
+    public final EventListenerContainer<PeerConnectionCallback.SelectedCandidatePairChange> onSelectedPair;
     public final EventListenerContainer<PeerConnectionCallback.StateChange> onStateChange;
     public final EventListenerContainer<PeerConnectionCallback.IceStateChange> onIceStateChange;
     public final EventListenerContainer<PeerConnectionCallback.GatheringStateChange> onGatheringStateChange;
@@ -95,6 +97,7 @@ public class PeerConnection implements Closeable {
         this.onIceStateChange = new EventListenerContainer<>("IceStateChange", set -> rtcSetIceStateChangeCallback(peerHandle, set), callbacks);
         this.onGatheringStateChange = new EventListenerContainer<>("GatheringStateChange", set -> rtcSetGatheringStateChangeCallback(peerHandle, set), callbacks);
         this.onSelectedCandidatePairChange = new EventListenerContainer<>("SelectedCandidatePairChange", set -> rtcSetSelectedCandidatePairChangeCallback(peerHandle, set), callbacks);
+        this.onSelectedPair = onSelectedCandidatePairChange;
         this.onSignalingStateChange = new EventListenerContainer<>("SignalingStateChange", set -> rtcSetSignalingStateChangeCallback(peerHandle, set), callbacks);
         this.onDataChannel = new EventListenerContainer<>("DataChannel", set -> rtcSetDataChannelCallback(peerHandle, set), callbacks);
         this.onTrack = new EventListenerContainer<>("Track", set -> rtcSetTrackCallback(peerHandle, set), callbacks);
@@ -169,11 +172,21 @@ public class PeerConnection implements Closeable {
     public static PeerConnection createPeer(PeerConnectionConfiguration config, Executor executor,
                                            @Nullable Path certificate, @Nullable Path key,
                                            @Nullable String keyPassword) {
-        return createPeer(config, CallbackDispatcher.on(executor), certificate, key, keyPassword);
+        return createConfiguredPeer(config, CallbackDispatcher.on(executor), certificate == null ? null : certificate.toString(),
+            key == null ? null : key.toString(), keyPassword);
     }
 
-    private static PeerConnection createPeer(PeerConnectionConfiguration config, CallbackDispatcher callbacks,
-                                            @Nullable Path certificate, @Nullable Path key,
+    /** Creates a peer using the given PEM identity without writing the key to disk. */
+    public static PeerConnection createPeerWithPem(PeerConnectionConfiguration config, Executor executor,
+                                                   String certificate, String key) {
+        if (!certificate.contains("-----BEGIN CERTIFICATE-----")) {
+            throw new IllegalArgumentException("Expected a PEM certificate");
+        }
+        return createConfiguredPeer(config, CallbackDispatcher.on(executor), certificate, Objects.requireNonNull(key, "key"), null);
+    }
+
+    private static PeerConnection createConfiguredPeer(PeerConnectionConfiguration config, CallbackDispatcher callbacks,
+                                            @Nullable String certificate, @Nullable String key,
                                             @Nullable String keyPassword) {
         if ((certificate == null) != (key == null)) throw new IllegalArgumentException("Certificate/key must be paired");
         if (keyPassword != null && key == null) throw new IllegalArgumentException("A key password requires an identity");
@@ -198,8 +211,7 @@ public class PeerConnection implements Closeable {
                 config.mtu,
                 config.maxMessageSize,
                 config.dataChannelDscp,
-                certificate == null ? null : certificate.toString(),
-                key == null ? null : key.toString(), keyPassword);
+                certificate, key, keyPassword, config.candidateIpv6, config.candidateAddressStrings());
 
         final PeerConnection peer = new PeerConnection(wrapError("rtcCreatePeerConnection", result), callbacks);
         setupPeerConnectionListener(peer.peerHandle, peer.listener);
@@ -211,7 +223,7 @@ public class PeerConnection implements Closeable {
     public static long nativeCreationAttempts() { return LibDataChannelNative.rtcGetPeerConnectionCreationAttempts(); }
 
     public static PeerConnection createPeer(PeerConnectionConfiguration config) {
-        return createPeer(config, CallbackDispatcher.direct(), null, null, null);
+        return createConfiguredPeer(config, CallbackDispatcher.direct(), null, null, null);
     }
 
     @Nullable
@@ -500,6 +512,12 @@ public class PeerConnection implements Closeable {
             return Optional.empty();
         }
         return Optional.of(Duration.ofMillis(millis));
+    }
+
+    /** The last measured connectivity-check round trip time for the selected ICE pair. */
+    public Optional<Duration> iceRtt() {
+        int millis = LibDataChannelNative.rtcGetIceRtt(peerHandle);
+        return millis < 0 ? Optional.empty() : Optional.of(Duration.ofMillis(millis));
     }
 
     /**

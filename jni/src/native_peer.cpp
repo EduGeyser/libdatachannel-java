@@ -7,6 +7,8 @@
 #include <rtc/rtc.h>
 #include <cstdint>
 #include <cstdlib>
+#include <string>
+#include <vector>
 
 void RTC_API handle_local_description(int pc, const char* sdp, const char* type, void* ptr) {
     DISPATCH_JNI(call_tel_schich_libdatachannel_PeerConnectionListener_onLocalDescription_cstr, sdp, type);
@@ -75,7 +77,8 @@ static jint create_peer(JNIEnv* env, jclass clazz,
                         const jint portRangeBegin, const jint portRangeEnd,
                         const jint mtu, const jint maxMessageSize, const jint dataChannelDscp,
                         jstring certificateFile, jstring keyFile, jstring keyPassword,
-                        incoming_peer* incoming) {
+                        incoming_peer* incoming, bool candidateIpv6 = true,
+                        jobjectArray candidateAddresses = nullptr) {
     // Field by field so that added configuration fields keep compiling.
     rtcConfiguration config = {};
     config.certificateType = static_cast<rtcCertificateType>(certificateType);
@@ -91,6 +94,29 @@ static jint create_peer(JNIEnv* env, jclass clazz,
     config.maxMessageSize = maxMessageSize;
     config.manualDataChannelDscp = dataChannelDscp >= 0;
     config.dataChannelDscp = dataChannelDscp;
+    config.disableIpv6 = !candidateIpv6;
+
+    std::vector<std::string> addresses;
+    if (candidateAddresses != nullptr) {
+        const auto count = env->GetArrayLength(candidateAddresses);
+        addresses.reserve(count);
+        for (jsize i = 0; i < count; ++i) {
+            const auto address = static_cast<jstring>(env->GetObjectArrayElement(candidateAddresses, i));
+            if (address == nullptr)
+                return RTC_ERR_INVALID;
+            const auto value = env->GetStringUTFChars(address, nullptr);
+            if (value == nullptr)
+                return EXCEPTION_THROWN;
+            addresses.emplace_back(value);
+            env->ReleaseStringUTFChars(address, value);
+            env->DeleteLocalRef(address);
+        }
+    }
+    std::vector<const char*> addressPointers;
+    for (const auto& address : addresses)
+        addressPointers.push_back(address.c_str());
+    config.candidateAddresses = addressPointers.data();
+    config.candidateAddressesCount = static_cast<int>(addressPointers.size());
 
     jstring* serverStrings = nullptr;
 
@@ -207,10 +233,12 @@ Java_tel_schich_libdatachannel_LibDataChannelNative_rtcCreatePeerConnectionWithI
                                                                             const jint portRangeBegin, const jint portRangeEnd,
                                                                             const jint mtu, const jint maxMessageSize, const jint dataChannelDscp,
                                                                             jstring certificateFile, jstring keyFile,
-                                                                            jstring keyPassword) {
+                                                                            jstring keyPassword, const jboolean candidateIpv6,
+                                                                            jobjectArray candidateAddresses) {
     return create_peer(env, clazz, iceServers, proxyServer, bindAddress, certificateType, iceTransportPolicy,
                        enableIceTcp, enableIceUdpMux, iceUdpMuxDirect, disableAutoNegotiation, forceMediaTransport, portRangeBegin,
-                       portRangeEnd, mtu, maxMessageSize, dataChannelDscp, certificateFile, keyFile, keyPassword, nullptr);
+                       portRangeEnd, mtu, maxMessageSize, dataChannelDscp, certificateFile, keyFile, keyPassword, nullptr,
+                       candidateIpv6, candidateAddresses);
 }
 
 JNIEXPORT jint JNICALL
@@ -332,6 +360,9 @@ JNIEXPORT jobject JNICALL Java_tel_schich_libdatachannel_LibDataChannelNative_rt
     try {
         std::string local, remote;
         const int result = candidate_pair_buffer::read(peerHandle, local, remote, rtcGetSelectedCandidatePair);
+        if (result == RTC_ERR_NOT_AVAIL) {
+            return nullptr;
+        }
         if (result < 0) {
             WRAP_ERROR(env, result);
             return nullptr;
@@ -359,6 +390,11 @@ JNIEXPORT jint JNICALL Java_tel_schich_libdatachannel_LibDataChannelNative_rtcGe
     return rtcGetRtt(peerHandle);
 }
 
+JNIEXPORT jint JNICALL Java_tel_schich_libdatachannel_LibDataChannelNative_rtcGetIceRtt(JNIEnv* env, jclass clazz,
+                                                                                        const jint peerHandle) {
+    return rtcGetIceRtt(peerHandle);
+}
+
 JNIEXPORT jint JNICALL Java_tel_schich_libdatachannel_LibDataChannelNative_rtcGetCloseReason(JNIEnv* env, jclass clazz,
                                                                                              const jint peerHandle) {
     return rtcGetCloseReason(peerHandle);
@@ -379,7 +415,10 @@ JNIEXPORT jobject JNICALL Java_tel_schich_libdatachannel_LibDataChannelNative_rt
         static_cast<jlong>(stats.dataTimeouts), static_cast<jlong>(stats.sendQueueBytes),
         static_cast<jlong>(stats.sendBufferSize), static_cast<jlong>(stats.receiveQueueBytes),
         static_cast<jlong>(stats.fastRetransmits), static_cast<jlong>(stats.retransmittedChunks),
-        static_cast<jlong>(stats.gapSacks), static_cast<jlong>(stats.duplicateTsnsReceived));
+        static_cast<jlong>(stats.gapSacks), static_cast<jlong>(stats.duplicateTsnsReceived),
+        static_cast<jlong>(stats.packetsSent), static_cast<jlong>(stats.messagesSent),
+        static_cast<jlong>(stats.packetsRetransmitted), static_cast<jlong>(stats.bytesRetransmitted),
+        static_cast<jlong>(stats.packetsReceived), static_cast<jlong>(stats.messagesReceived));
 }
 
 JNIEXPORT jint JNICALL Java_tel_schich_libdatachannel_LibDataChannelNative_rtcSetLocalDescriptionWithIce(

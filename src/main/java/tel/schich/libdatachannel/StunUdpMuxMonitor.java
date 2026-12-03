@@ -36,9 +36,11 @@ public final class StunUdpMuxMonitor implements AutoCloseable {
         this.handle = handle;
     }
 
-    static StunUdpMuxMonitor fromListener(int listener, String serverHost, int serverPort) {
+    static StunUdpMuxMonitor fromListener(int listener, String serverHost, int serverPort,
+                                          @Nullable InetAddress localAddress) {
         checkServer(serverHost, serverPort);
-        return new StunUdpMuxMonitor(openForListenerNative(listener, serverHost, serverPort));
+        String local = localAddress == null ? null : localAddress.getHostAddress();
+        return new StunUdpMuxMonitor(openForListenerNative(listener, serverHost, serverPort, local));
     }
 
     private static void checkPort(int port) {
@@ -71,7 +73,8 @@ public final class StunUdpMuxMonitor implements AutoCloseable {
     }
 
     private static native int openNative(@Nullable String bindAddress, int localPort, String serverHost, int serverPort);
-    private static native int openForListenerNative(int listener, String serverHost, int serverPort);
+    private static native int openForListenerNative(int listener, String serverHost, int serverPort,
+        @Nullable String localAddress);
     private static native @Nullable StunBinding bindingNative(int handle, int index, long sampledAtNanos);
     private static native void closeNative(int handle);
 }

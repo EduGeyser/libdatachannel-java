@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -29,6 +30,30 @@ public final class IceUdpMuxListener implements AutoCloseable {
     public interface Handler {
         /** Complete with connection settings to accept, or null to reject. */
         CompletionStage<Acceptance> onRequest(Request request) throws Exception;
+    }
+
+    /** Metadata for a connectivity check retained by a shared endpoint. */
+    public static final class HeldRequest {
+        private final long id;
+        private final String localUfrag, remoteUfrag, localAddress, remoteAddress;
+        private final int remotePort;
+
+        private HeldRequest(long id, String localUfrag, String remoteUfrag, String localAddress,
+                            String remoteAddress, int remotePort) {
+            this.id = id;
+            this.localUfrag = localUfrag;
+            this.remoteUfrag = remoteUfrag;
+            this.localAddress = localAddress;
+            this.remoteAddress = remoteAddress;
+            this.remotePort = remotePort;
+        }
+
+        public long id() { return id; }
+        public String localUfrag() { return localUfrag; }
+        public String remoteUfrag() { return remoteUfrag; }
+        public String localAddress() { return localAddress; }
+        public String remoteAddress() { return remoteAddress; }
+        public int remotePort() { return remotePort; }
     }
 
     /** Parsed, untrusted metadata from an incoming STUN request. */
@@ -151,18 +176,26 @@ public final class IceUdpMuxListener implements AutoCloseable {
 
     /** Snapshot of native listener activity. Counts belong to this endpoint. */
     public static final class Statistics {
-        private final long received, rejected, agents, mappedTuples, pendingRequests, notifications, duplicates;
-        private Statistics(long[] values) {
-            received = values[0]; rejected = values[1]; agents = values[2]; mappedTuples = values[3];
-            pendingRequests = values[4]; notifications = values[5]; duplicates = values[6];
-        }
-        public long received() { return received; }
-        public long rejected() { return rejected; }
-        public long agents() { return agents; }
-        public long mappedTuples() { return mappedTuples; }
-        public long pendingRequests() { return pendingRequests; }
-        public long notifications() { return notifications; }
-        public long duplicates() { return duplicates; }
+        private final long[] values;
+        private Statistics(long[] values) { this.values = values; }
+        public long received() { return values[0]; }
+        public long rejected() { return values[1]; }
+        public long agents() { return values[2]; }
+        public long mappedTuples() { return values[3]; }
+        public long pendingRequests() { return values[4]; }
+        public long notifications() { return values[5]; }
+        public long duplicates() { return values[6]; }
+        public long bytesReceived() { return values[7]; }
+        public long sent() { return values[8]; }
+        public long bytesSent() { return values[9]; }
+        public long unroutable() { return values[10]; }
+        public long unauthenticated() { return values[11]; }
+        public long pendingDropped() { return values[12]; }
+        public long replayed() { return values[13]; }
+        public long expired() { return values[14]; }
+        public long applicationRejected() { return values[15]; }
+        public long relayDropped() { return values[16]; }
+        public long relayFiltered() { return values[17]; }
     }
 
     private static final ScheduledThreadPoolExecutor DEADLINES = new ScheduledThreadPoolExecutor(1, task -> {
@@ -184,11 +217,13 @@ public final class IceUdpMuxListener implements AutoCloseable {
     }
 
     private final Executor executor;
-    private final Handler handler;
+    private final @Nullable Handler handler;
+    private final @Nullable Consumer<HeldRequest> sharedHandler;
     private final int requestTimeoutMillis, maxPendingRequests;
     private final ConcurrentMap<Long, Request> requests = new ConcurrentHashMap<>();
     private final AtomicReference<Throwable> failure = new AtomicReference<>();
     private final ThreadPoolExecutor dispatchQueue;
+    private volatile int sharedDispatchLimit = 256;
     private long handle;
     private int listenerId;
 
@@ -198,6 +233,22 @@ public final class IceUdpMuxListener implements AutoCloseable {
 
     public IceUdpMuxListener(InetAddress bindAddress, int port, int maxPendingRequests, Duration requestTimeout,
                              Executor executor, Handler handler) {
+        this(Objects.requireNonNull(bindAddress, "bindAddress"), port, maxPendingRequests, requestTimeout,
+            executor, Objects.requireNonNull(handler, "handler"), null);
+    }
+
+    /**
+     * Opens a logical endpoint whose addresses can be bound later. Native code owns the held
+     * packets and replays an authenticated request when a direct peer joins on this port.
+     */
+    public static IceUdpMuxListener sharedEndpoint(int port, Consumer<HeldRequest> handler) {
+        return new IceUdpMuxListener(null, port, 256, Duration.ofSeconds(5), Runnable::run, null,
+            Objects.requireNonNull(handler, "handler"));
+    }
+
+    private IceUdpMuxListener(@Nullable InetAddress bindAddress, int port, int maxPendingRequests,
+                              Duration requestTimeout, Executor executor, @Nullable Handler handler,
+                              @Nullable Consumer<HeldRequest> sharedHandler) {
         if (port < 1 || port > 65535) throw new IllegalArgumentException("Explicit UDP port required");
         if (maxPendingRequests < 1 || maxPendingRequests > 4096) throw new IllegalArgumentException("Pending limit must be 1..4096");
         long timeout = Objects.requireNonNull(requestTimeout, "requestTimeout").toMillis();
@@ -205,18 +256,19 @@ public final class IceUdpMuxListener implements AutoCloseable {
         this.requestTimeoutMillis = (int) timeout;
         this.maxPendingRequests = maxPendingRequests;
         this.executor = Objects.requireNonNull(executor, "executor");
-        this.handler = Objects.requireNonNull(handler, "handler");
+        this.handler = handler;
+        this.sharedHandler = sharedHandler;
         // The trampoline also makes a direct executor safe: user code never runs in JNI dispatch.
         this.dispatchQueue = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
-            new ArrayBlockingQueue<>(maxPendingRequests), task -> {
+            sharedHandler == null ? new ArrayBlockingQueue<>(maxPendingRequests) : new LinkedBlockingQueue<>(), task -> {
                 Thread thread = new Thread(task, "ice-admission-dispatch");
                 thread.setDaemon(true);
                 return thread;
             });
         LibDataChannel.initialize();
         synchronized (this) {
-            handle = openNative(Util.bindAddress(Objects.requireNonNull(bindAddress, "bindAddress")), port,
-                maxPendingRequests, requestTimeoutMillis);
+            handle = openNative(Util.bindAddress(bindAddress), port, maxPendingRequests, requestTimeoutMillis,
+                sharedHandler != null);
             if (handle == 0) {
                 dispatchQueue.shutdownNow();
                 throw new IllegalStateException("Cannot acquire ICE UDP mux endpoint");
@@ -227,7 +279,24 @@ public final class IceUdpMuxListener implements AutoCloseable {
 
     // JNI only copies these strings. Native code owns the packet and coalesces duplicates.
     @JNIAccess
-    private boolean dispatch(long id, String localUfrag, String remoteUfrag, String address, int port) {
+    private boolean dispatch(long id, String localUfrag, String remoteUfrag, String address, int port,
+                             @Nullable String localAddress) {
+        if (sharedHandler != null) {
+            if (localAddress == null || dispatchQueue.getQueue().size() >= sharedDispatchLimit) return false;
+            HeldRequest request = new HeldRequest(id, localUfrag, remoteUfrag, localAddress, address, port);
+            try {
+                dispatchQueue.execute(() -> {
+                    try { sharedHandler.accept(request); }
+                    catch (Throwable error) {
+                        failure.set(error);
+                        rejectHeld(request);
+                    }
+                });
+                return true;
+            } catch (RejectedExecutionException rejected) {
+                return false;
+            }
+        }
         if (requests.size() >= maxPendingRequests) return false;
         Request request = new Request(id, localUfrag, remoteUfrag, address, port);
         if (requests.putIfAbsent(id, request) != null) return true;
@@ -252,7 +321,7 @@ public final class IceUdpMuxListener implements AutoCloseable {
     private void decide(Request request) {
         if (!requests.containsKey(request.id)) return;
         try {
-            CompletionStage<Acceptance> decision = Objects.requireNonNull(handler.onRequest(request), "decision stage");
+            CompletionStage<Acceptance> decision = Objects.requireNonNull(Objects.requireNonNull(handler).onRequest(request), "decision stage");
             decision.whenComplete((settings, error) -> {
                 if (error != null || settings == null)
                     cancel(request, error != null ? error : new CancellationException("Incoming ICE request rejected"));
@@ -371,6 +440,22 @@ public final class IceUdpMuxListener implements AutoCloseable {
         });
     }
 
+    /** Binds one address, returning the system reason without the address on failure. */
+    public synchronized @Nullable String bindEndpointAddress(InetAddress address) {
+        return bindEndpointAddressNative(openListenerId(), address.getHostAddress());
+    }
+
+    public synchronized void configureEndpoint(int maxPending, long timeoutMillis, boolean holdUnknown) {
+        if (maxPending < 1 || timeoutMillis < 1) throw new IllegalArgumentException("Invalid held check limits");
+        Util.wrapError("configureEndpoint", configureEndpointNative(openListenerId(), maxPending, timeoutMillis,
+            holdUnknown));
+        sharedDispatchLimit = maxPending;
+    }
+
+    public synchronized void rejectHeld(HeldRequest request) {
+        if (handle != 0) rejectNative(listenerId, request.id);
+    }
+
     /** An admission infrastructure failure, for diagnostics. */
     public @Nullable Throwable failure() { return failure.get(); }
 
@@ -387,7 +472,13 @@ public final class IceUdpMuxListener implements AutoCloseable {
      */
     public synchronized StunUdpMuxMonitor monitorStun(String serverHost, int serverPort) {
         if (handle == 0) throw new IllegalStateException("ICE listener closed");
-        return StunUdpMuxMonitor.fromListener(listenerId, serverHost, serverPort);
+        return StunUdpMuxMonitor.fromListener(listenerId, serverHost, serverPort, null);
+    }
+
+    /** Starts monitoring from one address already bound on the shared endpoint. */
+    public synchronized StunUdpMuxMonitor monitorStun(String serverHost, int serverPort, InetAddress localAddress) {
+        return StunUdpMuxMonitor.fromListener(openListenerId(), serverHost, serverPort,
+            Objects.requireNonNull(localAddress, "localAddress"));
     }
 
     /**
@@ -461,7 +552,7 @@ public final class IceUdpMuxListener implements AutoCloseable {
     @Deprecated
     public synchronized long[] stats() {
         if (handle == 0) throw new IllegalStateException("ICE listener closed");
-        return statsNative(listenerId);
+        return Arrays.copyOf(statsNative(listenerId), 7);
     }
 
     @Override
@@ -481,7 +572,11 @@ public final class IceUdpMuxListener implements AutoCloseable {
             cancel(request, new CancellationException("ICE listener closed"));
     }
 
-    private native long openNative(@Nullable String address, int port, int maxPendingRequests, int requestTimeoutMillis);
+    private static native @Nullable String bindEndpointAddressNative(int listener, String address);
+    private static native int configureEndpointNative(int listener, int maxPending, long timeoutMillis,
+        boolean holdUnknown);
+    private native long openNative(@Nullable String address, int port, int maxPendingRequests,
+        int requestTimeoutMillis, boolean shared);
     private static native int setProxyProtocolNative(@Nullable String address, int port, String[] proxies);
     private static native @Nullable String proxyRelayNative(@Nullable String address, int port, String client,
         int clientPort);

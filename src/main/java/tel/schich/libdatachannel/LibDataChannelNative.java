@@ -10,7 +10,7 @@ class LibDataChannelNative {
     }
 
     static native int rtcCreatePeerConnection(String @Nullable [] iceServers, @Nullable String proxyServer, @Nullable String bindAddress, int certificateType, int iceTransportPolicy, boolean enableIceTcp, boolean enableIceUdpMux, boolean iceUdpMuxDirect, boolean disableAutoNegotiation, boolean forceMediaTransport, int portRangeBegin, int portRangeEnd, int mtu, int maxMessageSize, int dataChannelDscp);
-    static native int rtcCreatePeerConnectionWithIdentity(String @Nullable [] iceServers, @Nullable String proxyServer, @Nullable String bindAddress, int certificateType, int iceTransportPolicy, boolean enableIceTcp, boolean enableIceUdpMux, boolean iceUdpMuxDirect, boolean disableAutoNegotiation, boolean forceMediaTransport, int portRangeBegin, int portRangeEnd, int mtu, int maxMessageSize, int dataChannelDscp, @Nullable String certificateFile, @Nullable String keyFile, @Nullable String keyPassword);
+    static native int rtcCreatePeerConnectionWithIdentity(String @Nullable [] iceServers, @Nullable String proxyServer, @Nullable String bindAddress, int certificateType, int iceTransportPolicy, boolean enableIceTcp, boolean enableIceUdpMux, boolean iceUdpMuxDirect, boolean disableAutoNegotiation, boolean forceMediaTransport, int portRangeBegin, int portRangeEnd, int mtu, int maxMessageSize, int dataChannelDscp, @Nullable String certificateFile, @Nullable String keyFile, @Nullable String keyPassword, boolean candidateIpv6, String[] candidateAddresses);
     static native int setupPeerConnectionListener(int peerHandle, PeerConnectionListener listener);
     static native long rtcGetPeerConnectionCreationAttempts();
     static native int setTestDispatchDelay(int millis);
@@ -49,6 +49,7 @@ class LibDataChannelNative {
     static native int rtcGetMaxDataChannelStream(int peerHandle);
     static native int rtcGetRemoteMaxMessageSize(int peerHandle);
     static native int rtcGetRtt(int peerHandle);
+    static native int rtcGetIceRtt(int peerHandle);
     static native int rtcGetCloseReason(int peerHandle);
     static native @Nullable SctpStats rtcGetSctpStats(int peerHandle);
     static native int rtcCreateDataChannelEx(int peerHandle, String label, boolean unordered, boolean unreliable, long maxPacketLifeTime, int maxRetransmits, @Nullable String protocol, boolean negotiated, int stream, boolean manualStream);
@@ -59,6 +60,7 @@ class LibDataChannelNative {
     static native int rtcMaxMessageSize(int channelHandle);
     static native int rtcSetBufferedAmountLowThreshold(int channelHandle, int amount);
     static native int rtcSendMessage(int channelHandle, ByteBuffer data, int offset, int length);
+    static native int rtcSendTextMessage(int channelHandle, ByteBuffer data, int offset, int length);
     @Nullable
     static native ByteBuffer rtcReceiveMessage(int channelHandle);
     static native int rtcReceiveMessageInto(int channelHandle, ByteBuffer buffer, int offset, int capacity);

@@ -31,13 +31,13 @@ void RTC_API handle_channel_message(const int channelHandle, const char* message
     if (env == nullptr) {
         return;
     }
-    if (size < 0) {
-        jstring text = env->NewStringUTF(message);
-        call_tel_schich_libdatachannel_PeerConnectionListener_onChannelTextMessage(env, cb->instance, channelHandle, text);
-        env->DeleteLocalRef(text);
-    } else {
-        jobject buffer = env->NewDirectByteBuffer((void*) message, size);
-        call_tel_schich_libdatachannel_PeerConnectionListener_onChannelBinaryMessage(env, cb->instance, channelHandle, buffer);
+    // The C callback includes the trailing terminator in a text message's negated size.
+    const bool binary = size >= 0;
+    const int length = binary ? size : -(size + 1);
+    char empty = 0;
+    jobject buffer = env->NewDirectByteBuffer(length == 0 ? &empty : const_cast<char*>(message), length);
+    if (buffer != nullptr) {
+        call_tel_schich_libdatachannel_PeerConnectionListener_onChannelMessage(env, cb->instance, channelHandle, buffer, binary);
         env->DeleteLocalRef(buffer);
     }
 }
@@ -149,6 +149,18 @@ JNIEXPORT jint JNICALL Java_tel_schich_libdatachannel_LibDataChannelNative_rtcSe
     }
     char* buffer_offset = buffer + offset;
     return rtcSendMessage(channelHandle, buffer_offset, length);
+}
+
+JNIEXPORT jint JNICALL Java_tel_schich_libdatachannel_LibDataChannelNative_rtcSendTextMessage(JNIEnv* env, jclass clazz,
+                                                                                            const jint channelHandle,
+                                                                                            jobject data, const jint offset,
+                                                                                            const jint length) {
+    const auto buffer = static_cast<const char*>(env->GetDirectBufferAddress(data));
+    if (length == 0)
+        return rtcSendTextMessage(channelHandle, nullptr, 0);
+    if (buffer == nullptr)
+        return RTC_ERR_INVALID;
+    return rtcSendTextMessage(channelHandle, buffer + offset, length);
 }
 
 JNIEXPORT jobject JNICALL Java_tel_schich_libdatachannel_LibDataChannelNative_rtcReceiveMessage(JNIEnv* env, jclass clazz, const jint channelHandle) {

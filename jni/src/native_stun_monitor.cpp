@@ -26,14 +26,20 @@ extern "C" JNIEXPORT jint JNICALL Java_tel_schich_libdatachannel_StunUdpMuxMonit
 }
 
 extern "C" JNIEXPORT jint JNICALL Java_tel_schich_libdatachannel_StunUdpMuxMonitor_openForListenerNative(
-        JNIEnv* env, jclass clazz, jint listener, jstring host, jint port) {
+        JNIEnv* env, jclass clazz, jint listener, jstring host, jint port, jstring localAddress) {
     if (port < 1 || port > 65535 || host == nullptr) {
         throw_native_exception(env, "Invalid STUN monitor host or port");
         return 0;
     }
     const char* server = env->GetStringUTFChars(host, nullptr);
     if (server == nullptr) return 0;
-    int id = rtcCreateIceUdpMuxStunMonitor(listener, server, static_cast<uint16_t>(port));
+    const char* local = localAddress != nullptr ? env->GetStringUTFChars(localAddress, nullptr) : nullptr;
+    if (localAddress != nullptr && local == nullptr) {
+        env->ReleaseStringUTFChars(host, server);
+        return 0;
+    }
+    int id = rtcCreateIceUdpMuxStunMonitorOnAddress(listener, server, static_cast<uint16_t>(port), local);
+    if (local != nullptr) env->ReleaseStringUTFChars(localAddress, local);
     env->ReleaseStringUTFChars(host, server);
     if (id <= 0) throw_native_exception(env, "Failed to create listener STUN monitor");
     return id;
