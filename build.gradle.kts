@@ -183,12 +183,13 @@ fun DockcrossRunTask.baseConfigure(outputTo: Directory, target: BuildTarget) {
     configureSshRemoteBuild(target)
 }
 
-fun Jar.baseConfigure(compileTask: TaskProvider<out Task>, buildOutputDir: Directory) {
+fun Jar.baseConfigure(compileTask: TaskProvider<out Task>, buildOutputDir: Directory, prefix: String = "") {
     group = nativeGroup
 
     dependsOn(compileTask)
 
     from(buildOutputDir) {
+        into(prefix)
         include("native/libdatachannel-java.so")
         include("native/libdatachannel-java.dll")
         include("native/libdatachannel-java.dylib")
@@ -327,6 +328,7 @@ for (target in targets) {
         ?.let { Paths.get(it).toFile() }
 
     val packageTaskName = "packageNativeFor$taskSuffix"
+    val resourcePrefix = if (target.family == "android") "" else target.classifier
     val packageNative = if (prebuiltPath == null) {
         val compileNative: TaskProvider<out Task>
         if (target in posixTargets) {
@@ -426,7 +428,7 @@ for (target in targets) {
         }
 
         tasks.register(packageTaskName, Jar::class) {
-            baseConfigure(compileNative, outputDir)
+            baseConfigure(compileNative, outputDir, resourcePrefix)
             archiveClassifier = target.classifier
         }
     } else {
@@ -441,7 +443,8 @@ for (target in targets) {
                         "windows" -> "libdatachannel-java.dll"
                         else -> "libdatachannel-java.so"
                     }
-                    relativePath = RelativePath.parse(true, "native/$fileName")
+                    relativePath = RelativePath.parse(true, listOf(resourcePrefix, "native", fileName)
+                        .filter { it.isNotEmpty() }.joinToString("/"))
                 }
             }
             archiveClassifier = target.classifier
@@ -452,11 +455,6 @@ for (target in targets) {
                 }
             }
         }
-    }
-
-    // Different classifiers can coexist in a classpath or one shaded application.
-    if (target.family != "android") {
-        packageNative.configure { into(target.classifier) }
     }
 
     publishing.publications.withType<MavenPublication>().configureEach {
