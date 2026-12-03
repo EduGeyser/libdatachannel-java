@@ -104,6 +104,9 @@ class Platform {
     }
 
     static String detectCpuArch(String arch, OS os) {
+        if (arch.equals("powerpc64le")) return "ppc64le";
+        if (arch.equals("powerpc64")) return "ppc64";
+        if (arch.equals("aarch32")) return "armv7";
         if (arch.equals("aarch64") || arch.equals("arm64")) {
             if (os == OS.MACOS) {
                 return "arm64";

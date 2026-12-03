@@ -18,7 +18,7 @@ case "$(uname -s)" in
         fi ;;
     *) echo "Build this classifier on its target OS" >&2; exit 1 ;;
 esac
-arch=$(uname -m)
+if [ "$platform" = freebsd ]; then arch=$(uname -p); else arch=$(uname -m); fi
 case "$arch" in
     amd64) arch=x86_64 ;;
     arm64) arch=aarch64 ;;

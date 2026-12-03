@@ -256,3 +256,39 @@ jobs:
           path: build/dockcross/${{ matrix.directory }}/native/${{ matrix.library }}
           retention-days: 30
           if-no-files-found: error
+
+  freebsd:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, classifier: freebsd-x86_64 }
+          - { arch: aarch64, classifier: freebsd-aarch64 }
+          - { arch: powerpc64, classifier: freebsd-ppc64 }
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
+        with:
+          release: '14.5'
+          arch: ${{ matrix.arch }}
+          sync: tar
+          usesh: true
+          prepare: pkg install -y cmake git openjdk17 openjdk25
+          run: |
+            export JAVA_HOME=/usr/local/openjdk17
+            classifier=${{ matrix.classifier }}
+            ./gradlew prepareNativeSmoke --max-workers=2 -Plibdatachannel.targets="$classifier" \
+              -Plibdatachannel.build-release-binaries=true
+            for mode in lazy eager; do
+              /usr/local/openjdk25/bin/java --enable-native-access=ALL-UNNAMED -Xcheck:jni \
+                -cp 'build/native-smoke/*:build/native-smoke/classes' \
+                tel.schich.libdatachannel.NativeLibrarySmoke "$classifier" "$mode"
+            done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libdatachannel-${{ matrix.classifier }}
+          path: build/dockcross/${{ matrix.classifier }}/native/libdatachannel-java.so
+          if-no-files-found: error
