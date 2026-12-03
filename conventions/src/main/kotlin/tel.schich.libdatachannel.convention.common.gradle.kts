@@ -108,7 +108,7 @@ when {
             sign(publishing.publications)
         }
     }
-    !Constants.CI -> {
+    !Constants.CI && !providers.gradleProperty("libdatachannel.unsigned-local-build").isPresent -> {
         logger.lifecycle("Not running in CI, using the gpg command!")
         signing {
             useGpgCmd()
