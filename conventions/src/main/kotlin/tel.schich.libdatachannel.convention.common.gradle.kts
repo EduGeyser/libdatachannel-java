@@ -4,7 +4,7 @@ plugins {
     `maven-publish`
 }
 
-group = "dev.opencollab"
+group = "io.github.xandev641.libdatachannel"
 
 java {
     withSourcesJar()
