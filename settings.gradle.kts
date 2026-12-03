@@ -11,4 +11,6 @@ project(":arch-detect").name = "libdatachannel-java-arch-detect"
 include("android")
 project(":android").name = "libdatachannel-java-android"
 
-includeBuild("example/java")
+if (providers.gradleProperty("libdatachannel.include-example").getOrElse("true").toBoolean()) {
+    includeBuild("example/java")
+}

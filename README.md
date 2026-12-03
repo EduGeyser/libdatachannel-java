@@ -54,6 +54,19 @@ JVM. Windows checks exclude toolchain DLLs from PATH. Publishing waits for every
 matrix job to pass. Docker is required only for the musl targets; local builds
 of those targets need a matching host architecture or Docker/QEMU emulation.
 
+The FreeBSD CI jobs build `freebsd-x86_64` and `freebsd-aarch64` against
+FreeBSD 14.5 and check both load modes with Java 25. For `freebsd-ppc64`,
+`freebsd-ppc64le`, and additional Linux CPU architectures, build on a matching
+host with CMake, a C/C++ toolchain, OpenSSL headers, and JDK 17.
+For example, on FreeBSD PowerPC64 little-endian, set `JAVA_HOME` to the
+installed JDK 17 and run the following command.
+
+```sh
+./gradlew compileNativeForFreebsdPpc64le -Dorg.gradle.native=false --no-watch-fs \
+  -Plibdatachannel.targets=freebsd-ppc64le -Plibdatachannel.include-example=false \
+  -Plibdatachannel.build-release-binaries=true
+```
+
 ### Offerer example
 
 ```java
