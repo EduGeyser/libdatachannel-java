@@ -68,6 +68,17 @@ add_library(datachannel-java SHARED
         src/native_track.cpp
         src/callback.cpp)
 target_link_libraries(datachannel-java PRIVATE datachannel-static)
+# This artifact implements a JNI binding. Keep the bundled C++ libraries, OpenSSL, libjuice
+# and usrsctp private even when a host loads other native providers into the same process.
+if(APPLE)
+    target_link_options(datachannel-java PRIVATE
+        "LINKER:-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/jni.exports.macos")
+    set_property(TARGET datachannel-java APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/jni.exports.macos")
+elseif(UNIX)
+    target_link_options(datachannel-java PRIVATE
+        "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/jni.exports")
+    set_property(TARGET datachannel-java APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/jni.exports")
+endif()
 if(TRANSPORT_TEARDOWN_TESTS)
     add_executable(candidate-pair-buffer-test test/candidate_pair_buffer.cpp)
     target_include_directories(candidate-pair-buffer-test PRIVATE src)
