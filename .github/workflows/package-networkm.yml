@@ -1,0 +1,49 @@
+name: Package NetworkM binding
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/native-builds.yml
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: temurin
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: libdatachannel-*
+          path: artifacts
+      - name: Assemble Maven artifacts from the tested binaries
+        shell: bash
+        run: |
+          set -eu
+          classifiers=()
+          options=()
+          for directory in artifacts/libdatachannel-*; do
+            classifier=${directory#artifacts/libdatachannel-}
+            case "$classifier" in
+              windows-*) filename=libdatachannel-java.dll ;;
+              macos-*) filename=libdatachannel-java.dylib ;;
+              *) filename=libdatachannel-java.so ;;
+            esac
+            test -f "$directory/$filename"
+            classifiers+=("$classifier")
+            options+=("-Plibdatachannel.$classifier.prebuilt-path=$directory/$filename")
+          done
+          IFS=,
+          ./gradlew :publishMavenPublicationToMavenLocal :libdatachannel-java-arch-detect:publishMavenPublicationToMavenLocal \
+            -Plibdatachannel.unsigned-local-build -Plibdatachannel.development-version=0.24.6.0-networkm.1 \
+            "-Plibdatachannel.targets=${classifiers[*]}" "${options[@]}"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: networkm-maven-repository
+          path: ~/.m2/repository/io/github/xandev641/libdatachannel/
