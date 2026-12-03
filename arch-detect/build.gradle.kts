@@ -19,10 +19,9 @@ tasks.jar.configure {
     for (jar in nativeLibs.get().resolvedConfiguration.resolvedArtifacts) {
         val classifier = jar.classifier ?: continue
         from(zipTree(jar.file)) {
-            include("native/*.so")
-            include("native/*.dll")
-            include("native/*.dylib")
-            into(classifier)
+            include("$classifier/native/*.so")
+            include("$classifier/native/*.dll")
+            include("$classifier/native/*.dylib")
         }
     }
 }

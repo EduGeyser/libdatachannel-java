@@ -233,6 +233,16 @@ fun macosTarget(classifier: String, arch: String) = BuildTarget(
     env = mapOf("OSXCROSS_HOST" to "$arch-apple-darwin23.6"),
 )
 
+// Additional Java hosts build with their local compiler and ABI. The packaging task also
+// accepts a prebuilt binary, so a release can assemble classifiers on another machine.
+val posixArchitectures = listOf("x86_64", "aarch64", "armv7", "riscv64", "ppc64le", "s390x",
+    "x86_32", "ppc64", "loongarch64", "mips64el")
+val posixTargets = listOf("freebsd", "linux-glibc", "linux-musl").flatMap { platform ->
+    posixArchitectures.filter { arch ->
+        platform == "freebsd" || arch !in setOf("x86_64", "aarch64")
+    }.map { arch -> BuildTarget(null, platform.substringBefore('-'), "$platform-$arch") }
+}
+
 val allTargets = listOf(
     BuildTarget(
         image = null,
@@ -292,12 +302,13 @@ val allTargets = listOf(
 val targets = providers.gradleProperty("libdatachannel.targets")
     .map { spec ->
         val requested = spec.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-        val known = allTargets.map { it.classifier }.toSet()
+        val available = allTargets + posixTargets
+        val known = available.map { it.classifier }.toSet()
         val unknown = requested - known
         if (unknown.isNotEmpty()) {
             throw GradleException("Unknown targets: ${unknown.sorted().joinToString()}, known targets: ${known.sorted().joinToString()}")
         }
-        allTargets.filter { it.classifier in requested }
+        available.filter { it.classifier in requested }
     }
     .getOrElse(allTargets)
 
@@ -318,7 +329,18 @@ for (target in targets) {
     val packageTaskName = "packageNativeFor$taskSuffix"
     val packageNative = if (prebuiltPath == null) {
         val compileNative: TaskProvider<out Task>
-        if (target.nativeLinuxContainer) {
+        if (target in posixTargets) {
+            compileNative = tasks.register<Exec>("compileNativeFor$taskSuffix") {
+                dependsOn(tasks.compileJava)
+                inputs.dir(jniPath)
+                inputs.property("classifier", target.classifier)
+                inputs.property("version", project.version.toString())
+                inputs.property("release", buildReleaseBinaries)
+                outputs.file(outputDir.file("native/libdatachannel-java.so"))
+                commandLine("sh", "jni/build-posix.sh", target.classifier, project.version.toString(),
+                    if (buildReleaseBinaries) "Release" else "Debug", project.gradle.startParameter.maxWorkerCount)
+            }
+        } else if (target.nativeLinuxContainer) {
             compileNative = tasks.register<Exec>("compileNativeFor$taskSuffix") {
                 group = nativeGroup
                 dependsOn(tasks.compileJava)
@@ -430,6 +452,11 @@ for (target in targets) {
                 }
             }
         }
+    }
+
+    // Different classifiers can coexist in a classpath or one shaded application.
+    if (target.family != "android") {
+        packageNative.configure { into(target.classifier) }
     }
 
     publishing.publications.withType<MavenPublication>().configureEach {

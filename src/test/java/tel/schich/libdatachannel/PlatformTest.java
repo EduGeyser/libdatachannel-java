@@ -12,6 +12,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class PlatformTest {
     private static final String PROPERTY = Platform.classPathPropertyNameForLibrary("probe");
 
+    @Test
+    void freeBsdUsesTheSameClassifierAsTheNativePackage() {
+        String previous = System.getProperty("os.name");
+        try {
+            System.setProperty("os.name", "FreeBSD");
+            assertEquals("freebsd-" + Platform.detectCpuArch(System.getProperty("os.arch"), Platform.getOS()),
+                    Platform.detectArch());
+        } finally {
+            System.setProperty("os.name", previous);
+        }
+    }
+
     @AfterEach
     void clearProperty() {
         System.clearProperty(PROPERTY);

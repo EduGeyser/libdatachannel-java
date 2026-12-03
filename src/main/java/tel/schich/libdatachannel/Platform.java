@@ -50,6 +50,8 @@ class Platform {
             return OS.ANDROID;
         } else if (isLinux()) {
             return OS.LINUX;
+        } else if ("FreeBSD".equalsIgnoreCase(System.getProperty("os.name"))) {
+            return OS.FREEBSD;
         } else if (isMacOS()) {
             return OS.MACOS;
         } else if (isWindows()) {
@@ -77,6 +79,9 @@ class Platform {
         switch (getOS()) {
             case LINUX: {
                 return "linux-" + LinuxLibc.detect() + "-";
+            }
+            case FREEBSD: {
+                return "freebsd-";
             }
             case WINDOWS: {
                 return "windows-";
@@ -194,6 +199,7 @@ class Platform {
         LINUX,
         WINDOWS,
         ANDROID,
+        FREEBSD,
         MACOS,
         UNKNOWN,
     }
