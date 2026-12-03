@@ -70,11 +70,11 @@ publishing {
             pom {
                 name = artifactId
                 description = project.description
-                url = "https://github.com/opencollab-incubator/libdatachannel-java"
+                url = "https://github.com/xandev641/libdatachannel-java"
                 licenses {
                     license {
-                        name = "MIT"
-                        url = "https://opensource.org/licenses/MIT"
+                        name = "Mozilla Public License 2.0"
+                        url = "https://www.mozilla.org/MPL/2.0/"
                     }
                 }
                 developers {
@@ -88,9 +88,9 @@ publishing {
                     }
                 }
                 scm {
-                    url.set("https://github.com/opencollab-incubator/libdatachannel-java")
-                    connection.set("scm:git:https://github.com/opencollab-incubator/libdatachannel-java")
-                    developerConnection.set("scm:git:git@github.com:opencollab-incubator/libdatachannel-java")
+                    url.set("https://github.com/xandev641/libdatachannel-java")
+                    connection.set("scm:git:https://github.com/xandev641/libdatachannel-java")
+                    developerConnection.set("scm:git:git@github.com:xandev641/libdatachannel-java")
                 }
             }
         }
