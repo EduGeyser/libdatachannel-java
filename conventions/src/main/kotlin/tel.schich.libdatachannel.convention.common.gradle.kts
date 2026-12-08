@@ -1,3 +1,5 @@
+import org.gradle.api.artifacts.VersionCatalogsExtension
+
 plugins {
     `java-library`
     signing
@@ -39,13 +41,15 @@ repositories {
     mavenLocal()
 }
 
-dependencies {
-    compileOnly(libs.jdtAnnotations)
-    implementation(libs.slf4j)
+val catalog = extensions.getByType<VersionCatalogsExtension>().named("libs")
 
-    testImplementation(libs.junitJupiter)
-    testRuntimeOnly(libs.junitPlatformLauncher)
-    testImplementation(libs.logbackClassic)
+dependencies {
+    compileOnly(catalog.findLibrary("jdtAnnotations").get())
+    implementation(catalog.findLibrary("slf4j").get())
+
+    testImplementation(catalog.findLibrary("junitJupiter").get())
+    testRuntimeOnly(catalog.findLibrary("junitPlatformLauncher").get())
+    testImplementation(catalog.findLibrary("logbackClassic").get())
 }
 
 publishing {
