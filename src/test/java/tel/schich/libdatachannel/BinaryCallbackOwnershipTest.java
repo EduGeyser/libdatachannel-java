@@ -4,6 +4,9 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -46,6 +49,31 @@ class BinaryCallbackOwnershipTest {
 
             peer.listener.onChannelBinaryMessage(channel.channelHandle, borrowed);
             assertSame(borrowed, received.get());
+        }
+    }
+
+    @Test
+    void deferredMessagesReuseStorageOnlyAfterDeliveryFinishes() {
+        Queue<Runnable> callbacks = new ArrayDeque<>();
+        try (PeerConnection peer = PeerConnection.createPeer(CONFIG, callbacks::add)) {
+            DataChannel channel = peer.createDataChannel("pooled");
+            ByteBuffer borrowed = ByteBuffer.allocateDirect(4);
+            List<ByteBuffer> deliveries = new ArrayList<>();
+            List<Integer> values = new ArrayList<>();
+            channel.onMessage.register(DataChannelCallback.Message.handleBinary((ignored, bytes) -> {
+                deliveries.add(bytes);
+                values.add(bytes.getInt(0));
+            }));
+
+            peer.listener.onChannelBinaryMessage(channel.channelHandle, borrowed.putInt(0, 1));
+            peer.listener.onChannelBinaryMessage(channel.channelHandle, borrowed.putInt(0, 2));
+            while (!callbacks.isEmpty()) callbacks.remove().run();
+            peer.listener.onChannelBinaryMessage(channel.channelHandle, borrowed.putInt(0, 3));
+            while (!callbacks.isEmpty()) callbacks.remove().run();
+
+            assertEquals(Arrays.asList(1, 2, 3), values);
+            // Inspect the backing storage solely to verify reuse after the callbacks returned.
+            assertTrue(deliveries.get(0).getInt(0) == 3 || deliveries.get(1).getInt(0) == 3);
         }
     }
 
