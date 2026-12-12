@@ -67,6 +67,33 @@ installed JDK 17 and run the following command.
   -Plibdatachannel.build-release-binaries=true
 ```
 
+### Manual builds on Linux and FreeBSD
+
+If your platform has no packaged native, build on the target host with
+CMake, a C/C++ toolchain and OpenSSL development headers. Use the same source
+revision as the Java binding. From the repository root, initialize the
+submodules and generate the JNI sources with JDK 17.
+
+```sh
+git submodule update --init --recursive
+./gradlew :compileJava -Plibdatachannel.targets= -Plibdatachannel.include-example=false
+```
+
+Set `classifier` to the host platform (`linux-glibc`, `linux-musl` or
+`freebsd`) followed by the CPU architecture, such as `linux-glibc-riscv64`
+or `freebsd-ppc64le`. Set `version` to the version of the Java binding.
+The script checks the classifier against the host and builds with two jobs.
+
+```sh
+sh jni/build-posix.sh "$classifier" "$version" Release 2
+```
+
+The script writes `libdatachannel-java.so` to
+`build/dockcross/<classifier>/native/`. Pass the absolute path to that
+directory with `-Djava.library.path=/path/to/native` when starting the JVM.
+If the JVM cannot find the library there, the binding also accepts the full
+filename via `-Dlibdatachannel.native.datachannel-java.path=/path/to/libdatachannel-java.so`.
+
 ### Offerer example
 
 ```java
