@@ -41,9 +41,9 @@ jobs:
           done
           IFS=,
           ./gradlew :publishMavenPublicationToMavenLocal :libdatachannel-java-arch-detect:publishMavenPublicationToMavenLocal \
-            -Plibdatachannel.unsigned-local-build -Plibdatachannel.development-version=0.24.6.0-networkm.1 \
+            -Plibdatachannel.unsigned-local-build -Plibdatachannel.include-example=false \
             "-Plibdatachannel.targets=${classifiers[*]}" "${options[@]}"
       - uses: actions/upload-artifact@v6
         with:
           name: networkm-maven-repository
-          path: ~/.m2/repository/io/github/xandev641/libdatachannel/
+          path: ~/.m2/repository/io/github/edugeyser/libdatachannel/

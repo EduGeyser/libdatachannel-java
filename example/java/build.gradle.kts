@@ -8,7 +8,7 @@ repositories {
 }
 
 dependencies {
-    implementation("dev.opencollab:libdatachannel-java-arch-detect")
+    implementation("io.github.edugeyser.libdatachannel:libdatachannel-java-arch-detect")
     implementation("ch.qos.logback:logback-classic:1.5.34")
 }
 

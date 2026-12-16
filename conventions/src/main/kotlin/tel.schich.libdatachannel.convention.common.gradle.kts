@@ -6,7 +6,7 @@ plugins {
     `maven-publish`
 }
 
-group = "io.github.xandev641.libdatachannel"
+group = "io.github.edugeyser.libdatachannel"
 
 java {
     withSourcesJar()
@@ -74,7 +74,7 @@ publishing {
             pom {
                 name = artifactId
                 description = project.description
-                url = "https://github.com/xandev641/libdatachannel-java"
+                url = "https://github.com/EduGeyser/libdatachannel-java"
                 licenses {
                     license {
                         name = "Mozilla Public License 2.0"
@@ -92,9 +92,9 @@ publishing {
                     }
                 }
                 scm {
-                    url.set("https://github.com/xandev641/libdatachannel-java")
-                    connection.set("scm:git:https://github.com/xandev641/libdatachannel-java")
-                    developerConnection.set("scm:git:git@github.com:xandev641/libdatachannel-java")
+                    url.set("https://github.com/EduGeyser/libdatachannel-java")
+                    connection.set("scm:git:https://github.com/EduGeyser/libdatachannel-java")
+                    developerConnection.set("scm:git:git@github.com:EduGeyser/libdatachannel-java")
                 }
             }
         }

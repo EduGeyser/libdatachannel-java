@@ -5,17 +5,21 @@ Java wrappers for [libdatachannel](https://github.com/paullouisageneau/libdatach
 
 ## Usage
 
+The examples use a local development build. Initialize submodules recursively and run
+`./gradlew :publishMavenPublicationToMavenLocal -Plibdatachannel.targets=linux-glibc-x86_64 -Plibdatachannel.unsigned-local-build`
+with the classifier for the build host. Enable Maven Local in the consuming build.
+
 #### Gradle (build.gradle.kts)
 ```kotlin
-implementation("dev.opencollab:libdatachannel-java:0.24.1.1")
+implementation("io.github.edugeyser.libdatachannel:libdatachannel-java:0.25.0.0-SNAPSHOT")
 ```
 
 #### Maven (pom.xml)
 ```xml
 <dependency>
-    <groupId>dev.opencollab</groupId>
+    <groupId>io.github.edugeyser.libdatachannel</groupId>
     <artifactId>libdatachannel-java</artifactId>
-    <version>0.24.1.1</version>
+    <version>0.25.0.0-SNAPSHOT</version>
 </dependency>
 ```
 
