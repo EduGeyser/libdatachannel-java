@@ -124,7 +124,7 @@ class PeerConnectionListener {
         if (channel != null) {
             peer.callbacks.deliverMessage(message, bytes -> channel.onMessage.invokeNow(handler -> {
                 if (binary) handler.onBinary(channel, bytes);
-                else handler.onTextBytes(channel, bytes);
+                else handler.onTextBytes(channel, bytes.asReadOnlyBuffer());
             }));
         }
     }

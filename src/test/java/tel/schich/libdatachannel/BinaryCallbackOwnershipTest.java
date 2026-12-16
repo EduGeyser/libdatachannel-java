@@ -3,6 +3,7 @@ package tel.schich.libdatachannel;
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -15,6 +16,36 @@ import static org.junit.jupiter.api.Assertions.*;
 class BinaryCallbackOwnershipTest {
     private static final PeerConnectionConfiguration CONFIG =
             PeerConnectionConfiguration.DEFAULT.withDisableAutoNegotiation(true);
+
+    @Test
+    void consumingRawTextDoesNotChangeAnotherListenersInput() {
+        checkTextDelivery(false);
+        checkTextDelivery(true);
+    }
+
+    private static void checkTextDelivery(boolean deferred) {
+        Queue<Runnable> callbacks = new ArrayDeque<>();
+        try (PeerConnection peer = deferred ? PeerConnection.createPeer(CONFIG, callbacks::add)
+                : PeerConnection.createPeer(CONFIG)) {
+            DataChannel channel = peer.createDataChannel("text");
+            String payload = "one\0two ü";
+            byte[] expected = payload.getBytes(StandardCharsets.UTF_8);
+            AtomicReference<String> decoded = new AtomicReference<>();
+            AtomicReference<byte[]> raw = new AtomicReference<>();
+            channel.onMessage.register(DataChannelCallback.Message.handleBytes((ch, bytes) -> {}, (ch, bytes) -> {
+                byte[] copy = new byte[bytes.remaining()];
+                bytes.get(copy);
+                raw.set(copy);
+            }));
+            channel.onMessage.register(DataChannelCallback.Message.handleText((ch, text) -> decoded.set(text)));
+            ByteBuffer borrowed = ByteBuffer.allocateDirect(expected.length).put(expected).flip();
+            peer.listener.onChannelMessage(channel.channelHandle, borrowed, false);
+            while (!callbacks.isEmpty()) callbacks.remove().run();
+
+            assertArrayEquals(expected, raw.get());
+            assertEquals(payload, decoded.get());
+        }
+    }
 
     @Test
     void deferredCallbackOwnsItsBytesBeforeNativeStorageCanBeReused() {
