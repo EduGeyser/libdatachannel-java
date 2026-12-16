@@ -91,12 +91,16 @@ class PeerConnectionListener {
     }
 
     private <T> void invokeWithChannel(int handle, Function<DataChannel, EventListenerContainer<T>> listeners, BiConsumer<T, DataChannel> consumer) {
-        final DataChannel channel = peer.channel(handle);
+        final DataChannel channel = channelForEvent(handle);
+        if (channel != null) listeners.apply(channel).invoke(h -> consumer.accept(h, channel));
+    }
+
+    private DataChannel channelForEvent(int handle) {
+        DataChannel channel = peer.channel(handle);
         if (channel == null) {
             LOGGER.warn("Received event for unknown data channel {}!", handle);
-            return;
         }
-        listeners.apply(channel).invoke(h -> consumer.accept(h, channel));
+        return channel;
     }
 
     @JNIAccess
@@ -115,14 +119,18 @@ class PeerConnectionListener {
     }
 
     @JNIAccess
-    void onChannelTextMessage(int channelHandle, String message) {
-        invokeWithChannel(channelHandle, s -> s.onMessage, (h, ch) -> h.onText(ch, message));
+    void onChannelMessage(int channelHandle, ByteBuffer message, boolean binary) {
+        DataChannel channel = channelForEvent(channelHandle);
+        if (channel != null) {
+            peer.callbacks.deliverMessage(message, bytes -> channel.onMessage.invokeNow(handler -> {
+                if (binary) handler.onBinary(channel, bytes);
+                else handler.onTextBytes(channel, bytes.asReadOnlyBuffer());
+            }));
+        }
     }
 
-    @JNIAccess
     void onChannelBinaryMessage(int channelHandle, ByteBuffer message) {
-        ByteBuffer delivered = peer.callbacks.prepareBinaryMessage(message);
-        invokeWithChannel(channelHandle, s -> s.onMessage, (h, ch) -> h.onBinary(ch, delivered));
+        onChannelMessage(channelHandle, message, true);
     }
 
     @JNIAccess

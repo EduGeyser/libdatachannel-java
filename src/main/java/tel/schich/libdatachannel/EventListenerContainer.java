@@ -41,10 +41,13 @@ public class EventListenerContainer<T> implements Closeable {
             LOGGER.warn("Invoke attempted on closed container for event {}", eventName);
             return;
         }
-        executor.execute(() -> {
-            boolean previous = IN_CALLBACK.get();
-            IN_CALLBACK.set(true);
-            try {
+        executor.execute(() -> invokeNow(invoker));
+    }
+
+    void invokeNow(Consumer<T> invoker) {
+        boolean previous = IN_CALLBACK.get();
+        IN_CALLBACK.set(true);
+        try {
             for (T listener : this.listeners) {
                 try {
                     invoker.accept(listener);
@@ -52,8 +55,10 @@ public class EventListenerContainer<T> implements Closeable {
                     LOGGER.error("Handler for event {} failed!", eventName, t);
                 }
             }
-            } finally { if (previous) IN_CALLBACK.set(true); else IN_CALLBACK.remove(); }
-        });
+        } finally {
+            if (previous) IN_CALLBACK.set(true);
+            else IN_CALLBACK.remove();
+        }
     }
 
     public void register(T listener) {

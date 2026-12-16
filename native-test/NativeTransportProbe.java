@@ -34,6 +34,8 @@ public final class NativeTransportProbe {
     static IceUdpMuxListener.Acceptance settings(Path certificate, Path key, String offer,
             java.util.function.Consumer<PeerConnection> initializer) {
         return IceUdpMuxListener.Acceptance.builder(offer, SERVER_PASSWORD)
+            .configuration(PeerConnectionConfiguration.DEFAULT
+                .withCandidateAddresses(false, List.of(LOOPBACK)).withDataChannelDscp(0))
             .identity(new DtlsIdentity(certificate, key)).initialize(initializer).build();
     }
     static String answer(String ufrag, String fingerprint) {
@@ -526,6 +528,10 @@ public final class NativeTransportProbe {
                 SctpStats sctp = client.sctpStats().orElseThrow(() -> new AssertionError("connected association reports SCTP stats"));
                 check(sctp.congestionWindow() > 0 && sctp.peerReceiveWindow() > 0 && !sctp.rto().isZero() &&
                     sctp.dataTimeouts() == 0, "SCTP stats describe a healthy loopback association");
+                check(sctp.messagesSent() >= 402 && sctp.packetsSent() > 0 && sctp.packetsReceived() > 0,
+                    "message and packet counters are reported alongside recovery statistics");
+                check(host.sctpStats().orElseThrow().messagesReceived() >= 402,
+                    "accepted peer counts the delivered messages");
                 check(sctp.rto().toMillis() >= 400, "SCTP settings raise the minimum RTO, got " + sctp.rto());
                 check(sctp.sendBufferSize() == SEND_BUFFER_SIZE, "SCTP settings size the send buffer, got " + sctp.sendBufferSize());
                 PeerConnection sender = host;

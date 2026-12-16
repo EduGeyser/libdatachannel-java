@@ -10,11 +10,15 @@ public final class SctpStats {
     private final long congestionWindow, peerReceiveWindow, unackedChunks, pendingChunks, dataTimeouts,
         sendQueueBytes, sendBufferSize, receiveQueueBytes, fastRetransmits, retransmittedChunks, gapSacks,
         duplicateTsnsReceived;
+    private final long packetsSent, messagesSent, packetsRetransmitted, bytesRetransmitted, packetsReceived,
+        messagesReceived;
 
     private SctpStats(Duration rtt, Duration rto, long congestionWindow, long peerReceiveWindow,
                       long unackedChunks, long pendingChunks, long dataTimeouts, long sendQueueBytes,
                       long sendBufferSize, long receiveQueueBytes, long fastRetransmits,
-                      long retransmittedChunks, long gapSacks, long duplicateTsnsReceived) {
+                      long retransmittedChunks, long gapSacks, long duplicateTsnsReceived,
+                      long packetsSent, long messagesSent, long packetsRetransmitted,
+                      long bytesRetransmitted, long packetsReceived, long messagesReceived) {
         this.rtt = rtt;
         this.rto = rto;
         this.congestionWindow = congestionWindow;
@@ -29,16 +33,25 @@ public final class SctpStats {
         this.retransmittedChunks = retransmittedChunks;
         this.gapSacks = gapSacks;
         this.duplicateTsnsReceived = duplicateTsnsReceived;
+        this.packetsSent = packetsSent;
+        this.messagesSent = messagesSent;
+        this.packetsRetransmitted = packetsRetransmitted;
+        this.bytesRetransmitted = bytesRetransmitted;
+        this.packetsReceived = packetsReceived;
+        this.messagesReceived = messagesReceived;
     }
 
     @JNIAccess
     static SctpStats create(int rttMillis, int rtoMillis, long congestionWindow, long peerReceiveWindow,
                             long unackedChunks, long pendingChunks, long dataTimeouts, long sendQueueBytes,
                             long sendBufferSize, long receiveQueueBytes, long fastRetransmits,
-                            long retransmittedChunks, long gapSacks, long duplicateTsnsReceived) {
+                            long retransmittedChunks, long gapSacks, long duplicateTsnsReceived,
+                            long packetsSent, long messagesSent, long packetsRetransmitted,
+                            long bytesRetransmitted, long packetsReceived, long messagesReceived) {
         return new SctpStats(Duration.ofMillis(rttMillis), Duration.ofMillis(rtoMillis), congestionWindow,
             peerReceiveWindow, unackedChunks, pendingChunks, dataTimeouts, sendQueueBytes, sendBufferSize,
-            receiveQueueBytes, fastRetransmits, retransmittedChunks, gapSacks, duplicateTsnsReceived);
+            receiveQueueBytes, fastRetransmits, retransmittedChunks, gapSacks, duplicateTsnsReceived,
+            packetsSent, messagesSent, packetsRetransmitted, bytesRetransmitted, packetsReceived, messagesReceived);
     }
 
     /** Smoothed round trip time in whole milliseconds, zero until sampled or while under one. */
@@ -72,6 +85,13 @@ public final class SctpStats {
     public long gapSacks() { return gapSacks; }
     /** DATA chunks received that had arrived already, so the peer resent what it need not have. */
     public long duplicateTsnsReceived() { return duplicateTsnsReceived; }
+
+    public long packetsSent() { return packetsSent; }
+    public long messagesSent() { return messagesSent; }
+    public long packetsRetransmitted() { return packetsRetransmitted; }
+    public long bytesRetransmitted() { return bytesRetransmitted; }
+    public long packetsReceived() { return packetsReceived; }
+    public long messagesReceived() { return messagesReceived; }
 
     @Override
     public String toString() {

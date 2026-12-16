@@ -88,11 +88,14 @@ public class DataChannel implements Closeable {
      */
     public void sendMessage(String message) {
         byte[] bytes = message.getBytes(StandardCharsets.UTF_8);
-        ByteBuffer data = ByteBuffer.allocateDirect(bytes.length + 1);
-        data.put(bytes);
-        data.put((byte) 0);
-        data.flip();
-        sendMessage(data, data.position(), -1);
+        sendTextMessage(ByteBuffer.allocateDirect(bytes.length).put(bytes).flip());
+    }
+
+    /** Sends the bytes between position and limit with the WebRTC text payload type. */
+    public void sendTextMessage(ByteBuffer data) {
+        ensureDirect(data);
+        wrapError("rtcSendTextMessage", LibDataChannelNative.rtcSendTextMessage(channelHandle,
+            data, data.position(), data.remaining()));
     }
 
     /**

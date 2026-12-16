@@ -11,9 +11,8 @@ import java.util.Locale;
  * The candidate pair ICE selected, as the candidate lines the native library reports them.
  * <p>
  * The remote side is where traffic actually arrives from, which behind a NAT is usually a peer
- * reflexive candidate the remote description never carried. For a pair that is not relayed, libjuice
- * sends from one socket and does not track which local candidate it used, so the local side is the
- * first candidate it gathered.
+ * reflexive candidate the remote description never carried. The local side can be absent until
+ * a connectivity check reports it, or when the native socket cannot identify its source.
  * </p>
  */
 public class CandidatePair {
@@ -26,7 +25,7 @@ public class CandidatePair {
     }
 
     /**
-     * @return the local candidate line, as {@code candidate:...}
+     * @return the local candidate line, as {@code candidate:...}, or an empty string if unknown
      */
     public String localCandidate() {
         return local;
