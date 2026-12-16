@@ -7,6 +7,12 @@ set -x
 export CONAN_HOME="${OUTPUT_DIR}/conan/home"
 # OpenSSL's makefile constructs broken compiler paths due to CROSS_COMPILE
 export CROSS_COMPILE=""
+# Clearing CROSS_COMPILE also unprefixes ranlib, and the host one cannot index every target's
+# archives, so it is derived from the cross ar instead
+if [ -z "${RANLIB:-}" ] && [ -n "${AR:-}" ] && [ -x "${AR%ar}ranlib" ]
+then
+  export RANLIB="${AR%ar}ranlib"
+fi
 
 predefined_profile_path='/conan-profile.ini'
 classifier_profile_path="${MOUNT_SOURCE}/jni/conan-profiles/$TARGET_CLASSIFIER.ini"
@@ -43,6 +49,14 @@ then
   cp -v "${MOUNT_SOURCE}/jni/conan-profiles/${TARGET_CLASSIFIER}.ini" "$profile_path"
   cmake_options+=(
     "-DOSXCROSS_HOST=${OSXCROSS_HOST}"
+  )
+elif [ "$TARGET_FAMILY" = 'windows' ] && "$CC" --version | grep -qi clang
+then
+  # llvm-mingw reports itself as clang, but conan only recognizes gcc as mingw, and OpenSSL keys
+  # its Windows entry points off the target name conan derives from that
+  compiler_major="$("$CC" -dumpversion | cut -d. -f1)"
+  cmake_options+=(
+    "-DCONAN_INSTALL_ARGS=--build=missing;-s:h;compiler=gcc;-s:h;compiler.version=${compiler_major};-s:h;compiler.libcxx=libstdc++11"
   )
 fi
 

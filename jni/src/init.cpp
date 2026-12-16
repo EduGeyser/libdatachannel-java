@@ -12,8 +12,8 @@ static JavaVM* global_JVM;
 static pthread_key_t thread_key;
 static std::atomic<bool> jvm_unloading(false);
 
-void detach_thread(void*) {
-    const auto jvm = static_cast<JavaVM*>(pthread_getspecific(thread_key));
+void detach_thread(void* value) {
+    const auto jvm = static_cast<JavaVM*>(value);
     if (jvm != nullptr) {
         jvm->DetachCurrentThread();
     }
@@ -52,15 +52,47 @@ void logger_callback(const rtcLogLevel level, const char* message) {
     }
 }
 
+#if defined(__linux__) && !defined(__GLIBC__) && !defined(__ANDROID__)
+// musl gives new threads a fixed 128 KiB stack. The JVM reserves most of that for its own guard and
+// shadow pages when a native thread attaches, so callbacks from the library's worker threads overflow
+// before reaching Java. glibc sizes thread stacks from RLIMIT_STACK instead.
+static constexpr size_t MIN_THREAD_STACK_SIZE = 1024 * 1024;
+
+static void ensure_thread_stack_size() {
+    pthread_attr_t attr;
+    if (pthread_getattr_default_np(&attr) != 0) {
+        return;
+    }
+    size_t size = 0;
+    if (pthread_attr_getstacksize(&attr, &size) == 0 && size < MIN_THREAD_STACK_SIZE &&
+        pthread_attr_setstacksize(&attr, MIN_THREAD_STACK_SIZE) == 0) {
+        pthread_setattr_default_np(&attr);
+    }
+    pthread_attr_destroy(&attr);
+}
+#endif
+
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* jvm, void* reserved) {
+#if defined(__linux__) && !defined(__GLIBC__) && !defined(__ANDROID__)
+    ensure_thread_stack_size();
+#endif
     pthread_key_create(&thread_key, detach_thread);
     global_JVM = jvm;
     jvm_unloading.store(false);
     JNIEnv* env = get_jni_env_from_jvm(jvm);
     module_OnLoad(env);
-    rtcInitLogger(RTC_LOG_VERBOSE, &logger_callback);
+    const auto level = static_cast<rtcLogLevel>(call_tel_schich_libdatachannel_LibDataChannel_initialNativeLogLevel(env));
+    if (env->ExceptionCheck()) {
+        return JNI_ERR;
+    }
+    rtcInitLogger(level, &logger_callback);
     rtcPreload();
     return JNI_VERSION;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_tel_schich_libdatachannel_LibDataChannel_setLogLevelNative(
+        JNIEnv* env, jclass clazz, const jint level) {
+    rtcInitLogger(static_cast<rtcLogLevel>(level), &logger_callback);
 }
 
 JNIEXPORT void JNICALL JNI_OnUnload(JavaVM* jvm, void* reserved) {

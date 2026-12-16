@@ -4,7 +4,7 @@ plugins {
     `maven-publish`
 }
 
-group = "tel.schich"
+group = "dev.opencollab"
 
 java {
     withSourcesJar()
@@ -20,9 +20,9 @@ tasks.test {
 }
 
 tasks.compileJava {
-    javaCompiler = javaToolchains.compilerFor {
-        languageVersion = JavaLanguageVersion.of(11)
-    }
+    // Keep Java 11 bytecode/API compatibility while using the JDK 17 toolchain
+    // available natively on Windows ARM64 as well as the other build hosts.
+    options.release = 11
 }
 
 tasks.withType<JavaCompile>().configureEach {
@@ -44,6 +44,7 @@ dependencies {
     implementation(libs.slf4j)
 
     testImplementation(libs.junitJupiter)
+    testRuntimeOnly(libs.junitPlatformLauncher)
     testImplementation(libs.logbackClassic)
 }
 
@@ -51,12 +52,13 @@ publishing {
     repositories {
         maven {
             name = Constants.SNAPSHOTS_REPO
-            url = uri("https://central.sonatype.com/repository/maven-snapshots/")
+            url = uri("https://repo.opencollab.dev/maven-snapshots/")
             credentials(PasswordCredentials::class)
         }
         maven {
             name = Constants.RELEASES_REPO
-            url = layout.buildDirectory.dir("repo").get().asFile.toURI()
+            url = uri("https://repo.opencollab.dev/maven-releases/")
+            credentials(PasswordCredentials::class)
         }
     }
 
@@ -68,7 +70,7 @@ publishing {
             pom {
                 name = artifactId
                 description = project.description
-                url = "https://github.com/pschichtel/libdatachannel-java"
+                url = "https://github.com/opencollab-incubator/libdatachannel-java"
                 licenses {
                     license {
                         name = "MIT"
@@ -86,9 +88,9 @@ publishing {
                     }
                 }
                 scm {
-                    url.set("https://github.com/pschichtel/libdatachannel-java")
-                    connection.set("scm:git:https://github.com/pschichtel/libdatachannel-java")
-                    developerConnection.set("scm:git:git@github.com:pschichtel/libdatachannel-java")
+                    url.set("https://github.com/opencollab-incubator/libdatachannel-java")
+                    connection.set("scm:git:https://github.com/opencollab-incubator/libdatachannel-java")
+                    developerConnection.set("scm:git:git@github.com:opencollab-incubator/libdatachannel-java")
                 }
             }
         }

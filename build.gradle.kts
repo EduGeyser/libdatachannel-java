@@ -1,4 +1,3 @@
-import io.github.danielliu1123.deployer.PublishingType
 import org.gradle.kotlin.dsl.support.serviceOf
 import tel.schich.dockcross.execute.DockerRunner
 import tel.schich.dockcross.execute.NonContainerRunner
@@ -11,7 +10,6 @@ import java.nio.file.Paths
 plugins {
     id("tel.schich.libdatachannel.convention.common")
     alias(libs.plugins.dockcross)
-    alias(libs.plugins.mavenDeployer)
 }
 
 tasks.wrapper {
@@ -61,9 +59,26 @@ fun produceVersion(): String {
     }
 }
 
-version = produceVersion()
+version = providers.gradleProperty("libdatachannel.development-version").getOrElse(produceVersion())
 val isSnapshot = version.toString().endsWith("-SNAPSHOT")
 description = "${project.name} is a binding to the libdatachannel that feels native to Java developers."
+
+fun gitRevision(vararg command: String): String = providers.exec {
+    commandLine(*command)
+    isIgnoreExitValue = true
+}.standardOutput.asText.map { it.trim() }.getOrElse("").ifEmpty { "unknown" }
+
+// Recorded in the jar so consumers can rebuild exactly this chain, for example to get a native
+// library with the test diagnostics that release builds leave out.
+tasks.jar {
+    manifest.attributes(
+        "Implementation-Title" to project.name,
+        "Implementation-Version" to project.version.toString(),
+        "Source-Revision" to gitRevision("git", "rev-parse", "HEAD"),
+        "LibDataChannel-Revision" to gitRevision("git", "rev-parse", "HEAD:jni/libdatachannel"),
+        "LibJuice-Revision" to gitRevision("git", "-C", "jni/libdatachannel", "rev-parse", "HEAD:deps/libjuice"),
+    )
+}
 
 val currentVersion = tasks.register<DefaultTask>("currentVersion") {
     doLast {
@@ -168,7 +183,7 @@ fun DockcrossRunTask.baseConfigure(outputTo: Directory, target: BuildTarget) {
     configureSshRemoteBuild(target)
 }
 
-fun Jar.baseConfigure(compileTask: TaskProvider<DockcrossRunTask>, buildOutputDir: Directory) {
+fun Jar.baseConfigure(compileTask: TaskProvider<out Task>, buildOutputDir: Directory) {
     group = nativeGroup
 
     dependsOn(compileTask)
@@ -197,6 +212,7 @@ data class BuildTarget(
     val image: String?,
     val family: String,
     val classifier: String,
+    val nativeLinuxContainer: Boolean = false,
     val env: Map<String, String> = emptyMap(),
     val args: List<String> = emptyList(),
     val outputTo: NamedDomainObjectProvider<Configuration> = archDetectConfiguration,
@@ -217,26 +233,47 @@ fun macosTarget(classifier: String, arch: String) = BuildTarget(
     env = mapOf("OSXCROSS_HOST" to "$arch-apple-darwin23.6"),
 )
 
-val targets = listOf(
+val allTargets = listOf(
     BuildTarget(
-        image = "linux-x64",
+        image = null,
         family = "linux",
-        classifier = "x86_64",
+        classifier = "${Constants.LINUX_CLASSIFIER_PREFIX}glibc-x86_64",
     ),
 //    BuildTarget(
 //        image = "linux-x86",
 //        family = "linux",
-//        classifier = "x86_32",
+//        classifier = "${Constants.LINUX_CLASSIFIER_PREFIX}x86_32",
 //    ),
     BuildTarget(
-        image = "linux-arm64",
+        image = null,
         family = "linux",
-        classifier = "aarch64",
+        classifier = "${Constants.LINUX_CLASSIFIER_PREFIX}glibc-aarch64",
+    ),
+    BuildTarget(
+        image = "alpine:3.22",
+        family = "linux",
+        classifier = "linux-musl-x86_64",
+        nativeLinuxContainer = true,
+    ),
+    BuildTarget(
+        image = "alpine:3.22",
+        family = "linux",
+        classifier = "linux-musl-aarch64",
+        nativeLinuxContainer = true,
     ),
     BuildTarget(
         image = "windows-static-x64",
         family = "windows",
         classifier = "${Constants.WINDOWS_CLASSIFIER_PREFIX}x86_64",
+    ),
+    // dockcross has no static arm64 image, the llvm-mingw runtime is linked in by -static instead.
+    // Conan's mingw fallback for armv8 is the generic mingw-common, which carries no arm64
+    // assembly, so OpenSSL's own target for this architecture is picked explicitly.
+    BuildTarget(
+        image = "windows-arm64",
+        family = "windows",
+        classifier = "${Constants.WINDOWS_CLASSIFIER_PREFIX}aarch64",
+        env = mapOf("CONAN_OPENSSL_CONFIGURATION" to "mingwarm64"),
     ),
 //    BuildTarget(
 //        image = "windows-static-x86",
@@ -250,6 +287,19 @@ val targets = listOf(
     macosTarget(classifier = "arm64", arch = "aarch64"),
     macosTarget(classifier = "x86_64", arch = "x86_64"),
 )
+
+// Optional comma separated list of target classifiers, defaults to all targets.
+val targets = providers.gradleProperty("libdatachannel.targets")
+    .map { spec ->
+        val requested = spec.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val known = allTargets.map { it.classifier }.toSet()
+        val unknown = requested - known
+        if (unknown.isNotEmpty()) {
+            throw GradleException("Unknown targets: ${unknown.sorted().joinToString()}, known targets: ${known.sorted().joinToString()}")
+        }
+        allTargets.filter { it.classifier in requested }
+    }
+    .getOrElse(allTargets)
 
 val packageNativeAll = tasks.register<DefaultTask>("packageNativeAll") {
     group = nativeGroup
@@ -267,36 +317,90 @@ for (target in targets) {
 
     val packageTaskName = "packageNativeFor$taskSuffix"
     val packageNative = if (prebuiltPath == null) {
-        val compileNative = tasks.register("compileNativeFor$taskSuffix", DockcrossRunTask::class) {
-            baseConfigure(outputDir, target)
-            unsafeWritableMountSource = true
-            containerName = "dockcross-${project.name}-${target.classifier}"
-        }
-
-
-        if (ci) {
-            val previous = previousCompileNative
-            compileNative {
-                if (target.image == null) {
-                    runner(NonContainerRunner)
+        val compileNative: TaskProvider<out Task>
+        if (target.nativeLinuxContainer) {
+            compileNative = tasks.register<Exec>("compileNativeFor$taskSuffix") {
+                group = nativeGroup
+                dependsOn(tasks.compileJava)
+                inputs.dir(jniPath)
+                inputs.property("version", project.version.toString())
+                inputs.property("release", buildReleaseBinaries)
+                inputs.property("image", target.image!!)
+                outputs.file(outputDir.file("native/libdatachannel-java.so"))
+                val architecture = if (target.classifier.endsWith("aarch64")) {
+                    "arm64"
                 } else {
-                    runner(DockerRunner())
+                    "amd64"
                 }
-                if (previous != null) {
-                    mustRunAfter(previous)
-                }
+                commandLine("docker", "run", "--rm", "--platform", "linux/$architecture",
+                    "-v", "${project.projectDir}:/work:z", "-w", "/work",
+                    "-e", "TARGET_CLASSIFIER=${target.classifier}",
+                    "-e", "PROJECT_VERSION=${project.version}",
+                    "-e", "PROJECT_BUILD_TYPE=${if (buildReleaseBinaries) "Release" else "Debug"}",
+                    "-e", "JOBS=${project.gradle.startParameter.maxWorkerCount}",
+                    target.image!!, "sh", "jni/build-alpine.sh")
+            }
+        } else if (target.classifier.startsWith("linux-glibc-")) {
+            compileNative = tasks.register<Exec>("compileNativeFor$taskSuffix") {
+                group = nativeGroup
+                dependsOn(tasks.compileJava)
+                inputs.dir(jniPath)
+                inputs.property("version", project.version.toString())
+                inputs.property("release", buildReleaseBinaries)
+                outputs.file(outputDir.file("native/libdatachannel-java.so"))
+                environment("TARGET_CLASSIFIER", target.classifier)
+                environment("PROJECT_VERSION", project.version.toString())
+                environment("PROJECT_BUILD_TYPE", if (buildReleaseBinaries) "Release" else "Debug")
+                environment("JOBS", project.gradle.startParameter.maxWorkerCount.toString())
+                commandLine("sh", "jni/build-linux.sh")
+            }
+        } else if (target.family == "windows" && System.getProperty("os.name").startsWith("Windows")) {
+            compileNative = tasks.register<Exec>("compileNativeFor$taskSuffix") {
+                group = nativeGroup
+                dependsOn(tasks.compileJava)
+                inputs.dir(jniPath)
+                inputs.property("version", project.version.toString())
+                inputs.property("release", buildReleaseBinaries)
+                outputs.file(outputDir.file("native/libdatachannel-java.dll"))
+                environment("TARGET_CLASSIFIER", target.classifier)
+                environment("PROJECT_VERSION", project.version.toString())
+                environment("PROJECT_BUILD_TYPE", if (buildReleaseBinaries) "Release" else "Debug")
+                environment("JOBS", project.gradle.startParameter.maxWorkerCount.toString())
+                commandLine(providers.environmentVariable("MSYS2_BASH").getOrElse("bash"), "jni/build-windows.sh")
+            }
+        } else {
+            val dockcrossCompile = tasks.register("compileNativeFor$taskSuffix", DockcrossRunTask::class) {
+                baseConfigure(outputDir, target)
+                unsafeWritableMountSource = true
+                containerName = "dockcross-${project.name}-${target.classifier}"
+            }
 
-                if (target.image != null) {
-                    val execOps = project.serviceOf<ExecOperations>()
-                    doLast {
-                        execOps.exec {
-                            commandLine("docker", "image", "prune", "-af")
+
+            if (ci) {
+                val previous = previousCompileNative
+                dockcrossCompile {
+                    if (target.image == null) {
+                        runner(NonContainerRunner)
+                    } else {
+                        runner(DockerRunner())
+                    }
+                    if (previous != null) {
+                        mustRunAfter(previous)
+                    }
+
+                    if (target.image != null) {
+                        val execOps = project.serviceOf<ExecOperations>()
+                        doLast {
+                            execOps.exec {
+                                commandLine("docker", "image", "prune", "-af")
+                            }
                         }
                     }
                 }
-            }
 
-            previousCompileNative = compileNative
+                previousCompileNative = dockcrossCompile
+            }
+            compileNative = dockcrossCompile
         }
 
         tasks.register(packageTaskName, Jar::class) {
@@ -343,7 +447,22 @@ dependencies {
     annotationProcessor(libs.jniAccessGenerator)
     compileOnly(libs.jniAccessGenerator)
 
-    testImplementation(files(packageNativeForHost))
+    if (providers.gradleProperty("libdatachannel.test-native-path").isPresent) {
+        // Package the selected binary on the classpath so child JVM lifecycle probes
+        // load the same checkout's library without relying on inherited properties.
+        val focusedNative = tasks.register<Jar>("packageNativeForFocusedTests") {
+            dependsOn("compileNativeProbe")
+            archiveFileName = "focused-test-native.jar"
+            destinationDirectory = layout.buildDirectory.dir("focused-test-native")
+            from(providers.gradleProperty("libdatachannel.test-native-path")) {
+                into("native")
+                rename { "libdatachannel-java.so" }
+            }
+        }
+        testImplementation(files(focusedNative))
+    } else {
+        testImplementation(files(packageNativeForHost))
+    }
 
     testRuntimeOnly(libs.junitPlatformLauncher)
     testImplementation(libs.junitJupiter)
@@ -359,58 +478,20 @@ publishing.publications.withType<MavenPublication>().configureEach {
     }
 }
 
-private fun Project.getSecret(name: String): Provider<String> = provider {
-    val env = System.getenv(name)
-        ?.ifBlank { null }
-    if (env != null) {
-        return@provider env
-    }
-
-    val propName = name.split("_")
-        .map { it.lowercase() }
-        .joinToString(separator = "") { word ->
-            word.replaceFirstChar { it.uppercase() }
-        }
-        .replaceFirstChar { it.lowercase() }
-
-    property(propName) as String
-}
-
-deploy {
-    // dirs to upload, they will all be packaged into one bundle
-    dirs = provider {
-        allprojects
-            .map { it.layout.buildDirectory.dir("repo").get().asFile }
-            .filter { it.exists() }
-            .toList()
-    }
-    username = project.getSecret("MAVEN_CENTRAL_PORTAL_USERNAME")
-    password = project.getSecret("MAVEN_CENTRAL_PORTAL_PASSWORD")
-    publishingType = if (Constants.CI) {
-        PublishingType.WAIT_FOR_PUBLISHED
-    } else {
-        PublishingType.USER_MANAGED
-    }
-}
-
-tasks.deploy {
-    for (project in allprojects) {
-        val publishTasks = project.tasks
-            .withType<PublishToMavenRepository>()
-        mustRunAfter(publishTasks)
-    }
-}
-
-val mavenCentralDeploy = tasks.register<DefaultTask>("mavenCentralDeploy") {
+val openCollabDeploy = tasks.register<DefaultTask>("openCollabDeploy") {
     group = "publishing"
 
     val repo = if (isSnapshot) {
         Constants.SNAPSHOTS_REPO
     } else {
-        dependsOn(tasks.deploy)
         Constants.RELEASES_REPO
     }
+    val hasAndroidTargets = targets.any { it.family == "android" }
     for (project in allprojects) {
+        // the android module bundles the android natives, publishing it without them makes no sense
+        if (!hasAndroidTargets && project.name.endsWith("-android")) {
+            continue
+        }
         val publishTasks = project.tasks
             .withType<PublishToMavenRepository>()
             .matching { it.repository.name == repo }
@@ -418,11 +499,7 @@ val mavenCentralDeploy = tasks.register<DefaultTask>("mavenCentralDeploy") {
     }
 
     doFirst {
-        if (isSnapshot) {
-            logger.lifecycle("Snapshot deployment!")
-        } else {
-            logger.lifecycle("Release deployment!")
-        }
+        logger.lifecycle("Deploying $version to $repo!")
     }
 }
 
@@ -433,11 +510,115 @@ val githubActions = tasks.register<DefaultTask>("githubActions") {
 
     dependsOn(tasks.check)
 
-    if (ref != null && deployRefPattern.matches(ref)) {
+    if (System.getenv("GITHUB_REPOSITORY") == "opencollab-incubator/libdatachannel-java" && ref != null && deployRefPattern.matches(ref)) {
         logger.lifecycle("Job in $ref will deploy!")
-        dependsOn(mavenCentralDeploy)
+        dependsOn(openCollabDeploy)
     } else {
         logger.lifecycle("Job will only build!")
         dependsOn(tasks.assemble)
     }
+}
+
+// Focused local JNI transport tests using the existing library/package format.
+// Uses system OpenSSL; the established dockcross release path remains available.
+val configureNativeProbe by tasks.registering(Exec::class) {
+    dependsOn(tasks.compileJava)
+    commandLine("cmake", "-S", "jni", "-B", "build/native-probe", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+        "-DLIBDATACHANNEL_SOURCE_DIR=${project.file("jni/libdatachannel").absolutePath}", "-DUSE_SYSTEM_JUICE=OFF",
+        "-DCMAKE_BUILD_TYPE=Debug", "-DPROJECT_VERSION=${project.version}", "-DENABLE_LOCALHOST_ADDRESS=ON",
+        "-DTRANSPORT_TEARDOWN_TESTS=ON", "-DPENDING_MUX_TESTS=ON", "-DICE_UDP_MUX_TESTS=ON",
+        "-DRTC_ENABLE_TEST_DIAGNOSTICS=ON")
+}
+val compileNativeProbe by tasks.registering(Exec::class) {
+    dependsOn(configureNativeProbe)
+    commandLine("cmake", "--build", "build/native-probe", "--target", "datachannel-java", "transport-teardown-test", "ice-udp-mux-pending-test", "candidate-pair-buffer-test", "mux-pending-test", "mux-pending-lifetime-test", "mux-authentication-test", "mux-direct-test", "mux-admission-test", "mux-proxy-protocol-test", "ice-attribute-limits-test", "-j2")
+}
+val probeSourceSet = sourceSets.create("nativeProbe") {
+    java.srcDir("native-test")
+    compileClasspath += sourceSets.main.get().output + configurations.compileClasspath.get()
+    runtimeClasspath += sourceSets.main.get().output + configurations.runtimeClasspath.get()
+}
+dependencies {
+    add(probeSourceSet.implementationConfigurationName, libs.logbackClassic)
+}
+tasks.named<JavaCompile>(probeSourceSet.compileJavaTaskName) {
+    javaCompiler = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(17) }
+    options.release = 17
+}
+val probeIdentity by tasks.registering(Exec::class) {
+    val dir = layout.buildDirectory.dir("probe-identity")
+    outputs.dir(dir)
+    doFirst { dir.get().asFile.mkdirs() }
+    commandLine("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+        "-nodes", "-days", "1", "-subj", "/CN=native-probe", "-keyout", "build/probe-identity/key.pem", "-out", "build/probe-identity/cert.pem")
+}
+val probeEncryptedIdentity by tasks.registering(Exec::class) {
+    dependsOn(probeIdentity)
+    inputs.file("build/probe-identity/key.pem")
+    outputs.file("build/probe-identity/key-encrypted.pem")
+    commandLine("openssl", "pkcs8", "-topk8", "-in", "build/probe-identity/key.pem",
+        "-out", "build/probe-identity/key-encrypted.pem", "-v2", "aes-256-cbc", "-passout", "pass:test-only-password")
+}
+val runTransportNativeTests by tasks.registering(Exec::class) {
+    dependsOn(compileNativeProbe)
+    commandLine("ctest", "--test-dir", "build/native-probe/libdatachannel", "--output-on-failure", "-R", "transport.teardown|mux.pending|mux.authentication|mux.direct|mux.admission|mux.proxy.protocol|ice.attribute.limits")
+}
+tasks.register<JavaExec>("nativeTransportProbe") {
+    dependsOn(runTransportNativeTests, probeIdentity, probeEncryptedIdentity, tasks.named(probeSourceSet.classesTaskName), "nativeCallbackCleanupProbe", "nativeCallbackDispatchProbe", "nativeLoggingProbe", "nativeStunMonitorProbe", "nativeCandidatePairBufferProbe")
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    classpath = probeSourceSet.runtimeClasspath
+    mainClass = "tel.schich.libdatachannel.NativeTransportProbe"
+    systemProperty("libdatachannel.native.datachannel-java.path", layout.buildDirectory.file("native-probe/libdatachannel-java.so").get().asFile.absolutePath)
+    args("build/probe-identity/cert.pem", "build/probe-identity/key.pem", "build/probe-identity/key-encrypted.pem")
+}
+
+tasks.register<Exec>("nativeCandidatePairBufferProbe") {
+    dependsOn(compileNativeProbe)
+    commandLine(layout.buildDirectory.file("native-probe/candidate-pair-buffer-test").get().asFile.absolutePath)
+}
+
+tasks.register<JavaExec>("nativeCallbackCleanupProbe") {
+    dependsOn(compileNativeProbe, tasks.named(probeSourceSet.classesTaskName))
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    classpath = probeSourceSet.runtimeClasspath
+    mainClass = "tel.schich.libdatachannel.CallbackCleanupProbe"
+    systemProperty("libdatachannel.native.datachannel-java.path", layout.buildDirectory.file("native-probe/libdatachannel-java.so").get().asFile.absolutePath)
+}
+
+tasks.register<JavaExec>("nativeCallbackDispatchProbe") {
+    dependsOn(compileNativeProbe, tasks.named(probeSourceSet.classesTaskName))
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    classpath = probeSourceSet.runtimeClasspath
+    mainClass = "tel.schich.libdatachannel.CallbackDispatchProbe"
+    // Turns a released global reference into a fatal error instead of whatever the heap holds
+    jvmArgs("-Xcheck:jni")
+    systemProperty("libdatachannel.native.datachannel-java.path", layout.buildDirectory.file("native-probe/libdatachannel-java.so").get().asFile.absolutePath)
+}
+
+tasks.register<JavaExec>("nativeLoggingProbe") {
+    dependsOn(compileNativeProbe, tasks.named(probeSourceSet.classesTaskName))
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    classpath = probeSourceSet.runtimeClasspath
+    mainClass = "tel.schich.libdatachannel.NativeLoggingProbe"
+    systemProperty("libdatachannel.native.datachannel-java.path", layout.buildDirectory.file("native-probe/libdatachannel-java.so").get().asFile.absolutePath)
+}
+
+tasks.register<JavaExec>("nativeStunMonitorProbe") {
+    dependsOn(compileNativeProbe, tasks.named(probeSourceSet.classesTaskName))
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    classpath = probeSourceSet.runtimeClasspath
+    mainClass = "tel.schich.libdatachannel.NativeStunMonitorProbe"
+    systemProperty("libdatachannel.native.datachannel-java.path", layout.buildDirectory.file("native-probe/libdatachannel-java.so").get().asFile.absolutePath)
+}
+
+// A portable classpath for running the shipped bundle inside target JVMs.
+tasks.register<Sync>("prepareNativeSmoke") {
+    dependsOn(tasks.named(probeSourceSet.classesTaskName))
+    from(tasks.jar)
+    from(project(":libdatachannel-java-arch-detect").tasks.named("jar"))
+    from(configurations[probeSourceSet.runtimeClasspathConfigurationName])
+    from(probeSourceSet.output) {
+        into("classes")
+    }
+    into(layout.buildDirectory.dir("native-smoke"))
 }

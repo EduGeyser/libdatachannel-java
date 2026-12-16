@@ -42,6 +42,15 @@ public interface PeerConnectionCallback {
     }
 
     /**
+     * Called each time ICE selects another candidate pair, including when the controlling side
+     * nominates a new one after the connection is up, such as moving off a TURN relay
+     */
+    @FunctionalInterface
+    interface SelectedCandidatePairChange {
+        void handleChange(PeerConnection peer, CandidatePair pair);
+    }
+
+    /**
      * Called when the gathering state of the Peer Connection has changed
      */
     @FunctionalInterface

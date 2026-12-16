@@ -46,10 +46,10 @@ class Platform {
     }
 
     public static OS getOS() {
-        if (isLinux()) {
-            return OS.LINUX;
-        } else if (isAndroid()) {
+        if (isAndroid()) {
             return OS.ANDROID;
+        } else if (isLinux()) {
+            return OS.LINUX;
         } else if (isMacOS()) {
             return OS.MACOS;
         } else if (isWindows()) {
@@ -74,21 +74,37 @@ class Platform {
     }
 
     private static String archPrefixForOs() {
-        if (getOS() == OS.WINDOWS) {
-            return "windows-";
+        switch (getOS()) {
+            case LINUX: {
+                return "linux-" + LinuxLibc.detect() + "-";
+            }
+            case WINDOWS: {
+                return "windows-";
+            }
+            case ANDROID: {
+                return "android-";
+            }
+            case MACOS: {
+                return "macos-";
+            }
+            default: {
+                return "";
+            }
         }
-        if (getOS() == OS.ANDROID) {
-            return "android-";
-        }
-        if (getOS() == OS.MACOS) {
-            return "macos-";
-        }
-        return "";
     }
 
     private static String detectCpuArch() {
         String arch = System.getProperty("os.arch").toLowerCase();
-        if (arch.contains("arm")) {
+        return detectCpuArch(arch, getOS());
+    }
+
+    static String detectCpuArch(String arch, OS os) {
+        if (arch.equals("aarch64") || arch.equals("arm64")) {
+            if (os == OS.MACOS) {
+                return "arm64";
+            }
+            return "aarch64";
+        } else if (arch.contains("arm")) {
             return "armv7";
         } else if (arch.contains("86") || arch.contains("amd")) {
             if (arch.contains("64")) {
@@ -100,11 +116,6 @@ class Platform {
                 return "riscv64";
             }
             return "riscv32";
-        } else if (arch.contains("aarch64") || arch.contains("arm64")) {
-            if (getOS() == OS.MACOS) {
-                return "arm64"; // macOS uses arm64 instead of aarch64
-            }
-            return "aarch64";
         }
         return arch;
     }
@@ -131,30 +142,39 @@ class Platform {
             return;
         }
 
-        String explicitLibraryClassPath = System.getProperty(classPathPropertyNameForLibrary(name));
-        final String libName = libraryFilename(name);
-        if (explicitLibraryClassPath != null) {
-            LOGGER.trace("Loading native library {} from explicit classpath at {}", name, explicitLibraryClassPath);
-            try {
-                final Path tempDirectory = Files.createTempDirectory(name + "-");
-                final Path libPath = tempDirectory.resolve(libName);
-                loadFromClassPath(name, base, explicitLibraryClassPath, libPath);
-                return;
-            } catch (IOException e) {
-                throw new LinkageError("Unable to load native library " + name + "!", e);
-            }
+        String explicitClassPath = System.getProperty(classPathPropertyNameForLibrary(name));
+        final String sourceLibPath;
+        if (explicitClassPath != null) {
+            sourceLibPath = explicitClassPath;
+        } else {
+            sourceLibPath = classPathLocation(name, base, detectArch());
         }
-
-        final String sourceLibPath = LIB_PREFIX + "/" + libName;
         LOGGER.trace("Loading native library {} from {}", name, sourceLibPath);
-
         try {
             final Path tempDirectory = Files.createTempDirectory(name + "-");
-            final Path libPath = tempDirectory.resolve(libName);
+            final Path libPath = tempDirectory.resolve(libraryFilename(name));
             loadFromClassPath(name, base, sourceLibPath, libPath);
         } catch (IOException e) {
             throw new LinkageError("Unable to load native library " + name + "!", e);
         }
+    }
+
+    /**
+     * Where on the classpath the native is taken from: the explicit property when set, otherwise
+     * the per architecture layout of the arch-detect bundle when it holds this platform, otherwise
+     * the single native layout of a classifier artifact. So neither layout needs any setup code.
+     */
+    static String classPathLocation(String name, Class<?> base, String arch) {
+        String explicit = System.getProperty(classPathPropertyNameForLibrary(name));
+        if (explicit != null) {
+            return explicit;
+        }
+        final String libName = libraryFilename(name);
+        final String bundled = "/" + arch + "/native/" + libName;
+        if (base.getResource(bundled) != null) {
+            return bundled;
+        }
+        return LIB_PREFIX + "/" + libName;
     }
 
     private static void loadFromClassPath(String name, Class<?> base, String classPath, Path fsPath) throws IOException {
