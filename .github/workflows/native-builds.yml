@@ -256,3 +256,51 @@ jobs:
           path: build/dockcross/${{ matrix.directory }}/native/${{ matrix.library }}
           retention-days: 30
           if-no-files-found: error
+
+  freebsd:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, classifier: freebsd-x86_64 }
+          - { arch: aarch64, classifier: freebsd-aarch64 }
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Generate JNI sources and the Java smoke classpath
+        run: |
+          ./gradlew prepareNativeSmoke --max-workers=2 --no-configuration-cache \
+            -Plibdatachannel.targets= -Plibdatachannel.include-example=false
+          ./gradlew -q currentVersion -Plibdatachannel.targets= -Plibdatachannel.include-example=false \
+            > build/native-smoke/version
+      - uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
+        with:
+          release: '14.5'
+          arch: ${{ matrix.arch }}
+          sync: tar
+          prepare: pkg install -y cmake openjdk25-headless
+          run: |
+            set -eu
+            classifier=${{ matrix.classifier }}
+            export JAVA_HOME=/usr/local/openjdk25-headless
+            sh jni/build-posix.sh "$classifier" "$(cat build/native-smoke/version)" Release 2
+            "$JAVA_HOME/bin/jar" --create --file build/native-smoke/freebsd-native.jar \
+              -C build/dockcross "$classifier/native/libdatachannel-java.so"
+            for mode in lazy eager; do
+              "$JAVA_HOME/bin/java" --enable-native-access=ALL-UNNAMED -Xcheck:jni \
+                -cp 'build/native-smoke/*:build/native-smoke/classes' \
+                tel.schich.libdatachannel.NativeLibrarySmoke "$classifier" "$mode"
+            done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libdatachannel-${{ matrix.classifier }}
+          path: build/dockcross/${{ matrix.classifier }}/native/libdatachannel-java.so
+          if-no-files-found: error

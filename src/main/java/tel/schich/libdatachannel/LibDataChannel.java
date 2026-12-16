@@ -66,6 +66,11 @@ public abstract class LibDataChannel {
                                                      int initialRetransmitTimeoutMs, int maxRetransmitAttempts,
                                                      int heartbeatIntervalMs, int cwndBasedMaxBurst);
 
+    /** Identifies the native classifier without loading a shared library. */
+    public static String platformClassifier() {
+        return Platform.detectArch();
+    }
+
     /**
      * Initializes the library by loading the native library.
      */

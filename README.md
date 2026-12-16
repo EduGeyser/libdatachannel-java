@@ -5,17 +5,21 @@ Java wrappers for [libdatachannel](https://github.com/paullouisageneau/libdatach
 
 ## Usage
 
+The examples use a local development build. Initialize submodules recursively and run
+`./gradlew :publishMavenPublicationToMavenLocal -Plibdatachannel.targets=linux-glibc-x86_64 -Plibdatachannel.unsigned-local-build`
+with the classifier for the build host. Enable Maven Local in the consuming build.
+
 #### Gradle (build.gradle.kts)
 ```kotlin
-implementation("dev.opencollab:libdatachannel-java:0.24.1.1")
+implementation("io.github.edugeyser.libdatachannel:libdatachannel-java:0.25.0.0-SNAPSHOT")
 ```
 
 #### Maven (pom.xml)
 ```xml
 <dependency>
-    <groupId>dev.opencollab</groupId>
+    <groupId>io.github.edugeyser.libdatachannel</groupId>
     <artifactId>libdatachannel-java</artifactId>
-    <version>0.24.1.1</version>
+    <version>0.25.0.0-SNAPSHOT</version>
 </dependency>
 ```
 
@@ -53,6 +57,46 @@ Every job checks lazy and eager loading of the packaged bundle in a matching
 JVM. Windows checks exclude toolchain DLLs from PATH. Publishing waits for every
 matrix job to pass. Docker is required only for the musl targets; local builds
 of those targets need a matching host architecture or Docker/QEMU emulation.
+
+The FreeBSD CI jobs build `freebsd-x86_64` and `freebsd-aarch64` against
+FreeBSD 14.5 and check both load modes with Java 25. For `freebsd-ppc64`,
+`freebsd-ppc64le`, and additional Linux CPU architectures, build on a matching
+host with CMake, a C/C++ toolchain, OpenSSL headers, and JDK 17.
+For example, on FreeBSD PowerPC64 little-endian, set `JAVA_HOME` to the
+installed JDK 17 and run the following command.
+
+```sh
+./gradlew compileNativeForFreebsdPpc64le -Dorg.gradle.native=false --no-watch-fs \
+  -Plibdatachannel.targets=freebsd-ppc64le -Plibdatachannel.include-example=false \
+  -Plibdatachannel.build-release-binaries=true
+```
+
+### Manual builds on Linux and FreeBSD
+
+If your platform has no packaged native, build on the target host with
+CMake, a C/C++ toolchain and OpenSSL development headers. Use the same source
+revision as the Java binding. From the repository root, initialize the
+submodules and generate the JNI sources with JDK 17.
+
+```sh
+git submodule update --init --recursive
+./gradlew :compileJava -Plibdatachannel.targets= -Plibdatachannel.include-example=false
+```
+
+Set `classifier` to the host platform (`linux-glibc`, `linux-musl` or
+`freebsd`) followed by the CPU architecture, such as `linux-glibc-riscv64`
+or `freebsd-ppc64le`. Set `version` to the version of the Java binding.
+The script checks the classifier against the host and builds with two jobs.
+
+```sh
+sh jni/build-posix.sh "$classifier" "$version" Release 2
+```
+
+The script writes `libdatachannel-java.so` to
+`build/dockcross/<classifier>/native/`. Pass the absolute path to that
+directory with `-Djava.library.path=/path/to/native` when starting the JVM.
+If the JVM cannot find the library there, the binding also accepts the full
+filename via `-Dlibdatachannel.native.datachannel-java.path=/path/to/libdatachannel-java.so`.
 
 ### Offerer example
 

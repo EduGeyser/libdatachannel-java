@@ -50,6 +50,8 @@ class Platform {
             return OS.ANDROID;
         } else if (isLinux()) {
             return OS.LINUX;
+        } else if ("FreeBSD".equalsIgnoreCase(System.getProperty("os.name"))) {
+            return OS.FREEBSD;
         } else if (isMacOS()) {
             return OS.MACOS;
         } else if (isWindows()) {
@@ -78,6 +80,9 @@ class Platform {
             case LINUX: {
                 return "linux-" + LinuxLibc.detect() + "-";
             }
+            case FREEBSD: {
+                return "freebsd-";
+            }
             case WINDOWS: {
                 return "windows-";
             }
@@ -99,6 +104,9 @@ class Platform {
     }
 
     static String detectCpuArch(String arch, OS os) {
+        if (arch.equals("powerpc64le")) return "ppc64le";
+        if (arch.equals("powerpc64")) return "ppc64";
+        if (arch.equals("aarch32")) return "armv7";
         if (arch.equals("aarch64") || arch.equals("arm64")) {
             if (os == OS.MACOS) {
                 return "arm64";
@@ -194,6 +202,7 @@ class Platform {
         LINUX,
         WINDOWS,
         ANDROID,
+        FREEBSD,
         MACOS,
         UNKNOWN,
     }

@@ -1,0 +1,7 @@
+{
+    global:
+        JNI_OnLoad;
+        JNI_OnUnload;
+        Java_tel_schich_libdatachannel_*;
+    local: *;
+};
