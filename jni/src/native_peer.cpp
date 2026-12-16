@@ -522,7 +522,8 @@ extern "C" JNIEXPORT jintArray JNICALL Java_tel_schich_libdatachannel_IceUdpMuxL
         const jboolean disableAutoNegotiation, const jboolean forceMediaTransport,
         const jint portRangeBegin, const jint portRangeEnd, const jint mtu, const jint maxMessageSize, const jint dataChannelDscp,
         jstring certificateFile, jstring keyFile, jstring keyPassword,
-        jstring remoteDescription, jstring localUfrag, jstring localPassword) {
+        jstring remoteDescription, jstring localUfrag, jstring localPassword,
+        const jboolean candidateIpv6, jobjectArray candidateAddresses) {
     // Allocate the result before creating anything: ownership must never be lost on allocation failure.
     jintArray result = env->NewIntArray(2);
     if (result == nullptr) {
@@ -540,7 +541,8 @@ extern "C" JNIEXPORT jintArray JNICALL Java_tel_schich_libdatachannel_IceUdpMuxL
         // Prepared peers are admitted through the listener, never direct.
         status = create_peer(env, clazz, iceServers, proxyServer, bindAddress, certificateType, iceTransportPolicy,
                              enableIceTcp, enableIceUdpMux, JNI_FALSE, disableAutoNegotiation, forceMediaTransport, portRangeBegin,
-                             portRangeEnd, mtu, maxMessageSize, dataChannelDscp, certificateFile, keyFile, keyPassword, &incoming);
+                             portRangeEnd, mtu, maxMessageSize, dataChannelDscp, certificateFile, keyFile, keyPassword, &incoming,
+                             candidateIpv6, candidateAddresses);
     }
     if (incoming.remote_sdp != nullptr) {
         env->ReleaseStringUTFChars(remoteDescription, incoming.remote_sdp);
